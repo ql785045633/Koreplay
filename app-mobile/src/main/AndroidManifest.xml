@@ -27,12 +27,14 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|fontScale|locale|layoutDirection"
+            android:screenOrientation="sensorLandscape"
             android:exported="true"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.max_aspect" android:value="2.4" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

@@ -47,9 +47,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
-import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -982,10 +980,10 @@ fun MobileRoot() {
                     !(homeSubPage && tab == Tab.Home) && !hideAppNavigation
                 val endRail = customNav && navigationConfig.railOnRight
                 val railSize = if (customNav) navigationConfig.railWidthDp.dp else NavRailWidth
-                val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset(ignoreVisibility = true) else 0.dp
-                val railEndInset = if (shellLandscape && showNav && endRail) railSize + safeEndInset(ignoreVisibility = true) else 0.dp
+                val railInset = if (shellLandscape && showNav && !endRail) railSize + safeStartInset(ignoreVisibility = false) else 0.dp
+                val railEndInset = if (shellLandscape && showNav && endRail) railSize + safeEndInset(ignoreVisibility = false) else 0.dp
                 // 首页一直保留在详情下方，安全区不随覆盖层隐藏/显示系统栏而跳变。
-                val systemBottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding()
+                val systemBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val actualBarHeight = navigationBarHeight(navigationConfig)
                 val navigationBottomGap = if (navigationConfig.layout == NavLayout.DOCKED) 0.dp else navigationConfig.bottomGapDp.dp
                 val bottomInset = if (!customNav) null else if (!showNav || shellLandscape) {
@@ -1282,18 +1280,18 @@ fun MobileRoot() {
                         dockedInset = if (!shellLandscape && navigationConfig.layout == NavLayout.DOCKED) systemBottom else 0.dp,
                         // 贴底外形的宽屏侧栏：从屏幕顶到底贴边一整条，底色铺进状态栏、导航条和挖孔那一侧
                         dockedRail = if (shellLandscape && navigationConfig.layout == NavLayout.DOCKED) androidx.compose.foundation.layout.PaddingValues(
-                            start = if (!endRail) safeStartInset(ignoreVisibility = true) else 0.dp,
-                            end = if (endRail) safeEndInset(ignoreVisibility = true) else 0.dp,
-                            top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding(),
+                            start = if (!endRail) safeStartInset(ignoreVisibility = false) else 0.dp,
+                            end = if (endRail) safeEndInset(ignoreVisibility = false) else 0.dp,
+                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
                             bottom = systemBottom,
                         ) else androidx.compose.foundation.layout.PaddingValues(0.dp),
                         modifier = if (shellLandscape && navigationConfig.layout == NavLayout.DOCKED) Modifier.fillMaxHeight()
                         else if (shellLandscape) Modifier
-                            .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
-                            .padding(start = if (!endRail) safeStartInset(ignoreVisibility = true) else 0.dp, end = if (endRail) safeEndInset(ignoreVisibility = true) else 0.dp)
+                            .windowInsetsPadding(WindowInsets.systemBars)
+                            .padding(start = if (!endRail) safeStartInset(ignoreVisibility = false) else 0.dp, end = if (endRail) safeEndInset(ignoreVisibility = false) else 0.dp)
                             .padding(vertical = 8.dp)
                         else if (navigationConfig.layout == NavLayout.DOCKED) Modifier
-                        else Modifier.windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility).padding(bottom = navigationBottomGap),
+                        else Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = navigationBottomGap),
                     )
                     }
                 } else if (!customNav && showNav && shellLandscape) SideNavRail(
@@ -1336,8 +1334,8 @@ fun MobileRoot() {
                     if (previewUpdateNames.isNotEmpty()) {
                         Box(
                             Modifier.align(Alignment.BottomCenter).padding(
-                                start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 16.dp,
-                                end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 16.dp,
+                                start = maxOf(railInset, safeStartInset(ignoreVisibility = false)) + 16.dp,
+                                end = maxOf(railEndInset, safeEndInset(ignoreVisibility = false)) + 16.dp,
                                 bottom = if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp),
                             ).onSizeChanged { updateNoticeHeight = with(density) { it.height.toDp() } },
                         ) {
@@ -1355,9 +1353,9 @@ fun MobileRoot() {
                     com.github.tvbox.osc.mobile.ui.home.HomePushOverlay(
                         onPush = { showPush = true },
                         modifier = Modifier.padding(
-                            start = maxOf(railInset, safeStartInset(ignoreVisibility = true)) + 6.dp,
-                            end = maxOf(railEndInset, safeEndInset(ignoreVisibility = true)) + 6.dp,
-                            top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 64.dp,
+                            start = maxOf(railInset, safeStartInset(ignoreVisibility = false)) + 6.dp,
+                            end = maxOf(railEndInset, safeEndInset(ignoreVisibility = false)) + 6.dp,
+                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp,
                             bottom = (if (shellLandscape) systemBottom + 16.dp else bottomInset ?: (systemBottom + 116.dp)) +
                                 (if (updates.isNotEmpty()) updateNoticeHeight + 12.dp else 0.dp),
                         ),
@@ -2759,7 +2757,7 @@ private fun BottomNavBar(
         tint = barTint,
         modifier = modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+            .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(start = 32.dp, end = 32.dp, bottom = 10.dp)
             .height(52.dp)
             .shadow(
@@ -2852,7 +2850,7 @@ private fun ModernLiquidNavBar(
         light = glassLight,
         modifier = modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+            .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(start = 20.dp, end = 20.dp, bottom = 8.dp)
             .height(if (showLabels) 60.dp else 52.dp)
             .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.22f)),
@@ -2933,9 +2931,9 @@ private fun SideNavRail(
     }
     val railModifier = modifier
         .windowInsetsPadding(
-            WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility).only(WindowInsetsSides.Start),
+            WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Start),
         )
-        .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility)
+        .windowInsetsPadding(WindowInsets.systemBars)
         .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
         .width(NavRailWidth - 18.dp)
         .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.2f))

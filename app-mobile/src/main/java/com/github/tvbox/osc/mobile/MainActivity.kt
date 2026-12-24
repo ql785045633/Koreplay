@@ -15,6 +15,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -222,6 +224,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        applyCarImmersiveFullscreen()
         ReleaseIntegrity.startupFailure?.let {
             showStartupFailure(it)
             return
@@ -262,6 +265,21 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         }
         // 冷启动时被回调链接拉起（授权期间 App 被系统回收），扩展加载完再分发
         if (savedInstanceState == null) dispatchDeepLink(intent)
+    }
+
+
+    // BYD 车机版：沉浸式全屏，隐藏状态栏与导航栏，边缘滑动可临时唤出
+    private fun applyCarImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyCarImmersiveFullscreen()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
