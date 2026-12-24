@@ -37,7 +37,8 @@ def productPackageVersionCode = { String productVersion ->
     }
     code.intValue()
 }
-def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(19)
+// BYD fork: bumped from 19 so the fixed-signature build installs over earlier rounds.
+def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(20)
 
 android {
     compileSdk 37
@@ -72,6 +73,23 @@ android {
     }
 
     signingConfigs {
+        // BYD fork: fixed debug keystore so every CI build shares one signature
+        // and can overwrite-install on the car head unit. Stored base64-encoded
+        // (debug.keystore.b64, *.keystore is gitignored) and decoded here.
+        // Debug-only key, not a release identity; password is the standard 'android'.
+        def debugKeystoreFile = file('debug.keystore')
+        if (!debugKeystoreFile.exists()) {
+            debugKeystoreFile.bytes = file('debug.keystore.b64').text.decodeBase64()
+        }
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+            storeType 'PKCS12'
+            v1SigningEnabled true
+            v2SigningEnabled true
+        }
         if (hasReleaseSigning) {
             release {
                 storeFile rootProject.file(keystoreProps['storeFile'])
