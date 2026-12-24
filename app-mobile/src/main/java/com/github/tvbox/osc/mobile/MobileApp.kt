@@ -111,6 +111,10 @@ class MobileApp : App() {
     }
 
     override fun onPreferencesReady() {
+        // BYD 车机版：首次启动预置苹果猫壳源接口（每源单独一行），失败不阻断启动
+        runCatching { seedBuiltinSources() }.onFailure {
+            Log.e("MobileApp", "seed builtin sources failed", it)
+        }
         // 清掉旧版「豆瓣剧评服务地址」配置：剧评已改为本机直连豆瓣
         com.github.tvbox.osc.mobile.extension.purgeLegacyExtensionPreferences()
         // 点播/直播默认 SurfaceView 渲染，可在「设置 → 播放设置」改成 TextureView
@@ -124,6 +128,42 @@ class MobileApp : App() {
             if (error is VirtualMachineError && error !is InternalError) throw error
             Log.e("MobileApp", "node bridge unavailable", error)
         }
+    }
+
+    /**
+     * BYD 车机版内置接口预置：苹果猫壳源每源单独一行加入接口列表，
+     * 开箱即可逐条切换。只播种一次（标记位），用户删掉后不反复加回；
+     * 已有当前接口时不抢占，全新安装才默认选第一条（牛二）。
+     * 豆儿带私人凭据的链接不内置。
+     */
+    private fun seedBuiltinSources() {
+        val seededKey = "byd_builtin_sources_seeded_v1"
+        if (Hawk.get(seededKey, false)) return
+        val builtin = listOf(
+            "牛二" to "https://9280.kstore.vip/cat/index.js.md5",
+            "潇洒" to "https://xiaosage.361123.xyz/index.js.md5",
+            "Y佬" to "https://gh-proxy.com/https://raw.githubusercontent.com/Yswag/xptv-extensions/refs/heads/jstv/index.js.md5",
+            "L佬" to "https://gh-proxy.com/https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/lmentor/index.js.md5",
+            "王二小" to "https://9280.kstore.vip/newwex.json",
+            "摸鱼儿" to "https://6800.kstore.vip/fish.json",
+            "嗷呜" to "https://9763.kstore.vip/aowu.json",
+        )
+        val existing: ArrayList<String> = Hawk.get(HawkConfig.API_LINE_LIST, ArrayList())
+        val existingUrls = existing.map {
+            com.github.tvbox.osc.util.HistoryHelper.getApiLineUrl(it)
+        }.toMutableSet()
+        val merged = ArrayList(existing)
+        for ((name, url) in builtin) {
+            if (existingUrls.add(url)) {
+                merged.add(com.github.tvbox.osc.util.HistoryHelper.buildApiLine(name, url))
+            }
+        }
+        Hawk.put(HawkConfig.API_LINE_LIST, merged)
+        val current: String = Hawk.get(HawkConfig.API_URL, "") ?: ""
+        if (current.isBlank()) {
+            Hawk.put(HawkConfig.API_URL, builtin.first().second)
+        }
+        Hawk.put(seededKey, true)
     }
 
     /**
