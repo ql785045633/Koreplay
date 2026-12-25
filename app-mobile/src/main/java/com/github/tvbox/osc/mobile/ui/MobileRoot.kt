@@ -1118,6 +1118,8 @@ fun MobileRoot() {
                                 },
                                 onEnsureSections = homeVm::ensureSections,
                                 onSubPageChanged = { homeSubPage = it },
+                                onOpenLive = { tab = Tab.Channel },
+                                onOpenShortDrama = { tab = Tab.ShortDrama },
                             )
 
                             Tab.Channel -> LiveScreen(

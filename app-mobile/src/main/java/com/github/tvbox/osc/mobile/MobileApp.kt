@@ -82,10 +82,22 @@ class MobileApp : App() {
         // 用 Ktor 引擎：Coil 的 okhttp 集成要 4.x，core 的 OkGo 要 3.x，同包名冲突
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context)
+                // TV 版（32 位盒子内存小）：图片内存缓存压到堆的 15%（默认 25%），
+                // 给 Node 运行时和播放器留内存，下滑列表不再 OOM 闪退。车机/手机不变。
+                .apply {
+                    if (BuildConfig.TV_MODE) {
+                        memoryCache {
+                            coil3.memory.MemoryCache.Builder()
+                                .maxSizePercent(context, 0.15)
+                                .build()
+                        }
+                    }
+                }
                 // 目录沿用 Coil 默认的 coil3_disk_cache，旧图不丢；上限由「存储与缓存」页设置（默认 512MB，重启生效）。
                 // MobileApp 属于本体，不能引用界面插件里的 CachePrefs，按同一个键名读。
                 .diskCache {
-                    val mb = runCatching { Hawk.get("kp_cache_image_mb", 512) }.getOrNull() ?: 512
+                    val mb = (runCatching { Hawk.get("kp_cache_image_mb", 512) }.getOrNull() ?: 512)
+                        .let { if (BuildConfig.TV_MODE) minOf(it, 256) else it }
                     coil3.disk.DiskCache.Builder()
                         .directory(java.io.File(context.cacheDir, "coil3_disk_cache").absolutePath.toPath())
                         .maxSizeBytes(mb.coerceIn(64, 4096) * 1024L * 1024L)

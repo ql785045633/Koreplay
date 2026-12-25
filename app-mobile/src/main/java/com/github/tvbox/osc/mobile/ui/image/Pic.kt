@@ -113,3 +113,25 @@ fun picSampleRequest(context: Context, raw: String?, sidePx: Int): ImageRequest?
         .bitmapConfig(Bitmap.Config.ARGB_8888)
         .build()
 }
+
+/**
+ * TV 版专用图片请求：按卡片实际像素上限解码（不拉原图大尺寸）、关 crossfade
+ * 渐变动画。32 位盒子内存和 GPU 都弱，下滑时每张图渐变 + 原图尺寸解码是
+ * 卡顿和 OOM 闪退的主因。只在 TV_MODE 下调用，车机/手机走原 rememberPicModel。
+ */
+@Composable
+fun rememberTvPicModel(raw: String?, widthPx: Int, heightPx: Int): ImageRequest? {
+    val context = LocalContext.current
+    return remember(raw, widthPx, heightPx, context) {
+        if (raw.isNullOrBlank()) return@remember null
+        val (url, headers) = parse(raw)
+        if (url.isEmpty()) null
+        else ImageRequest.Builder(context)
+            .data(url)
+            .apply { headers?.let { httpHeaders(it) } }
+            .size(widthPx, heightPx)
+            .scale(Scale.FILL)
+            .crossfade(false)
+            .build()
+    }
+}

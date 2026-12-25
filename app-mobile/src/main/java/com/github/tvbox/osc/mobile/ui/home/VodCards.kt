@@ -42,9 +42,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.image.rememberTvPicModel
+import com.github.tvbox.osc.mobile.ui.tv.TvMode
 import com.github.tvbox.osc.mobile.ui.modern.ModernBannerCard
 import com.github.tvbox.osc.mobile.ui.modern.ModernCompactCard
 import com.github.tvbox.osc.mobile.ui.modern.ModernLargeCard
@@ -82,6 +85,19 @@ fun VodImage(
 
     if (item.pic.isBlank()) {
         Box(modifier, contentAlignment = Alignment.Center) { placeholder() }
+        return
+    }
+
+    if (TvMode.enabled) {
+        // TV：限尺寸解码 + 无渐变 + 无转圈动画，弱盒子下滑不卡不闪退。
+        // SubcomposeAsyncImage 每卡子组合 + CircularProgressIndicator 无限动画
+        // 在 32 位盒子上是滚动卡顿源，TV 改普通 AsyncImage 静态占位底色。
+        AsyncImage(
+            model = rememberTvPicModel(item.pic, 360, 480),
+            contentDescription = item.name,
+            contentScale = contentScale,
+            modifier = modifier.background(scheme.surfaceVariant),
+        )
         return
     }
 

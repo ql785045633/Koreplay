@@ -107,6 +107,7 @@ import com.github.tvbox.osc.mobile.data.live.LiveViewModel
 import com.github.tvbox.osc.mobile.ui.player.BackgroundPlaybackService
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
+import com.github.tvbox.osc.mobile.ui.tv.TvMode
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
@@ -347,7 +348,7 @@ fun LiveScreen(
         val usableWidth = maxWidth - startInset - endInset
         // 播放器宽度：最多占 60%，并保证下面还放得下一行「正在播」
         val leftWidth = if (split) {
-            minOf(usableWidth * 0.6f, (maxHeight - statusTop - 64.dp) * 16f / 9f).coerceAtLeast(240.dp)
+            minOf(usableWidth * if (TvMode.enabled) 0.57f else 0.6f, (maxHeight - statusTop - 64.dp) * 16f / 9f).coerceAtLeast(240.dp)
         } else {
             0.dp
         }
@@ -387,7 +388,7 @@ fun LiveScreen(
                             player = player,
                             onLines = { sheet = LiveSheet.Lines },
                             onSettings = { sheet = LiveSheet.Settings },
-                            onPrograms = { page = 1 },
+                            onPrograms = { if (!TvMode.enabled) page = 1 },
                             onResumeLive = actions.resumeLive,
                         )
                     }
@@ -414,6 +415,20 @@ fun LiveScreen(
                                 // 播放器叠在这块占位上，全屏时同一个节点直接铺满，切换不重建画面
                                 Spacer(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                                 strip()
+                                if (TvMode.enabled) {
+                                    // TV 布局：日期回看条 + 节目单放在播放窗下方（截图样式），
+                                    // 右侧只留分组 + 频道列表。
+                                    ProgramList(
+                                        state = state,
+                                        palette = themePalette(),
+                                        replayReason = actions.replayReason,
+                                        onReplay = actions.replay,
+                                        onResumeLive = actions.resumeLive,
+                                        onSelectDay = actions.selectEpgDay,
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        bottomPadding = 16.dp,
+                                    )
+                                }
                             }
                             Box(
                                 Modifier
@@ -638,8 +653,18 @@ private fun BrowserPanel(
             Modifier.fillMaxWidth().height(46.dp).padding(start = 4.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SegmentTab("频道", page == 0) { onPage(0) }
-            SegmentTab("节目单", page == 1) { onPage(1) }
+            if (TvMode.enabled) {
+                Text(
+                    "直播",
+                    color = scheme.onSurface,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 14.dp),
+                )
+            } else {
+                SegmentTab("频道", page == 0) { onPage(0) }
+                SegmentTab("节目单", page == 1) { onPage(1) }
+            }
             Spacer(Modifier.weight(1f))
             Row(
                 Modifier
@@ -678,7 +703,7 @@ private fun BrowserPanel(
             label = "livePage",
             modifier = Modifier.weight(1f),
         ) { p ->
-            if (p == 0) {
+            if (p == 0 || TvMode.enabled) {
                 ChannelBrowser(
                     state = state,
                     palette = palette,

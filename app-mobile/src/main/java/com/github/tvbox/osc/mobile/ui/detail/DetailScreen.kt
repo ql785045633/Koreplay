@@ -166,6 +166,9 @@ import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.data.VodItem
 import com.github.tvbox.osc.mobile.ui.home.PosterCard
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.image.rememberTvPicModel
+import com.github.tvbox.osc.mobile.ui.tv.TvMode
+import androidx.compose.material.icons.rounded.PlayArrow
 import com.github.tvbox.osc.mobile.ui.image.rememberBackdropLightIcons
 import com.github.tvbox.osc.mobile.ui.theme.SystemBarIconClaim
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
@@ -252,7 +255,8 @@ fun DetailScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+    // TV 版详情走经典分支 + 沉浸背景布局（截图样式），不走 Modern 重主题
+    val modern = !TvMode.enabled && com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     // 用户壁纸：有壁纸时海报沉浸背景让位
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state.collectAsStateWithLifecycle()
     val wallpaperActive = wallpaper.isActive
@@ -263,15 +267,16 @@ fun DetailScreen(
     val ambientUrls = when {
         landscapeAmbient && state.tmdbAmbientLandscape.isNotEmpty() -> state.tmdbAmbientLandscape
         state.tmdbAmbient.isNotEmpty() -> state.tmdbAmbient
-        com.github.tvbox.osc.mobile.ui.detail.DetailBackgroundPrefs.immersive ->
+        TvMode.enabled || com.github.tvbox.osc.mobile.ui.detail.DetailBackgroundPrefs.immersive ->
             listOfNotNull((state.effectiveInfo ?: state.info)?.pic?.takeIf { it.isNotBlank() })
         else -> emptyList()
     }
-    val immersive = ambientUrls.isNotEmpty() && !wallpaperActive
+    val immersive = ambientUrls.isNotEmpty() && (TvMode.enabled || !wallpaperActive)
     // 背景 12s 轮换，图标按当前这张取色
     var ambientIndex by remember(ambientUrls) { mutableIntStateOf(0) }
     LaunchedEffect(ambientUrls) {
-        if (ambientUrls.size <= 1) return@LaunchedEffect
+        // TV 不轮换背景：弱盒子省一次全屏图切换重绘
+        if (TvMode.enabled || ambientUrls.size <= 1) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(12_000L)
             ambientIndex = (ambientIndex + 1) % ambientUrls.size
@@ -1017,7 +1022,7 @@ private fun IntroTab(
     val pageItems = paging.items
     val compact = mode == EpisodeDisplayMode.SHORT
     val limitGapPx = with(LocalDensity.current) { ItemTopGap.toPx() }
-    val modern = com.github.tvbox.osc.mobile.ui.theme.isModernUi()
+    val modern = !TvMode.enabled && com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     BoxWithConstraints(Modifier.fillMaxSize().testTag("detailIntroViewport")) {
         val viewportHeightPx = constraints.maxHeight
         // 横屏页签区很矮：选集视口不超过页签区高度，滚到限位后整块都在屏内
@@ -1056,6 +1061,49 @@ private fun IntroTab(
                     }
                 }
                 Column(Modifier.fillMaxWidth()) {
+                    if (TvMode.enabled) {
+                        // TV 播放大按钮（截图样式）+ 集数/线路信息，无数据不编造
+                        Row(
+                            Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.92f))
+                                    .clickable { onPlay(state.episodeIndex.coerceAtLeast(0)) }
+                                    .padding(horizontal = 34.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PlayArrow,
+                                    contentDescription = "播放",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "播放",
+                                    color = Color.Black,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Spacer(Modifier.width(16.dp))
+                            Text(
+                                listOfNotNull(
+                                    state.currentEpisode?.name?.takeIf { it.isNotBlank() }
+                                        ?.let { "当前：$it" },
+                                    rawEpisodes.size.takeIf { it > 0 }?.let { "共 $it 集" },
+                                    state.sources.size.takeIf { it > 1 }?.let { "$it 条线路" },
+                                ).joinToString(" · "),
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     if (modern) {
                         // 现代：边距放进横滑列表里，胶囊能滑到屏幕边；限位锚点仍是「线路」块顶部
                         if (state.sources.isNotEmpty()) {
@@ -1143,7 +1191,46 @@ private fun IntroTab(
                                 },
                             ),
                     )
-                    if (!modern && rawEpisodes.size > EpisodesPerPage) {
+                    if (!modern && TvMode.enabled && rawEpisodes.size > 10) {
+                        // TV 集数分组胶囊：1-10 / 11-20 …（截图样式），点选跳到该组首集
+                        var tvGroup by remember(state.sourceIndex, rawEpisodes.size) {
+                            mutableIntStateOf((state.episodeIndex.coerceAtLeast(0)) / 10)
+                        }
+                        LazyRow(
+                            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items((rawEpisodes.size + 9) / 10) { group ->
+                                val first = group * 10 + 1
+                                val last = minOf(rawEpisodes.size, first + 9)
+                                val selected = group == tvGroup
+                                Box(
+                                    Modifier
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (selected) Color.White
+                                            else Color.White.copy(alpha = 0.14f),
+                                        )
+                                        .clickable {
+                                            tvGroup = group
+                                            paging.jumpTo(group * 10)
+                                        }
+                                        .padding(horizontal = 18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (first == last) "$first" else "$first-$last",
+                                        color = if (selected) Color.Black else Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (!modern && rawEpisodes.size > EpisodesPerPage) {
                         EpisodeRangeBar(
                             pageCount = paging.pageCount,
                             selectedPage = paging.page,
@@ -1167,7 +1254,7 @@ private fun IntroTab(
                             val episodeCellHeight = if (compact) EpisodeCellHeight else 46.dp
                             LazyVerticalGrid(
                                 state = paging.grid,
-                                columns = if (compact) GridCells.Adaptive(82.dp) else GridCells.Fixed(1),
+                                columns = if (compact) GridCells.Adaptive(if (TvMode.enabled) 118.dp else 82.dp) else GridCells.Fixed(1),
                                 modifier = Modifier.fillMaxSize().testTag("detailEpisodeViewport").onGloballyPositioned {
                                     // 详情页可裁掉网格下半截，定位时只计入实际露出的高度。
                                     visibleGridHeight = it.boundsInWindow().height.toInt()
@@ -1708,6 +1795,67 @@ private fun IntroCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    if (TvMode.enabled) {
+        // TV 信息区（截图样式）：大标题 + 地区/类型/年份 + 简介 + 评分（有才显示），
+        // 不放小海报缩略图，背景大图已铺满整页。
+        Column(modifier.padding(start = 16.dp, top = 14.dp, end = 24.dp, bottom = 4.dp)) {
+            Text(
+                text = info.name,
+                fontSize = 32.sp,
+                lineHeight = 38.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = listOfNotNull(
+                info.area.takeIf { it.isNotBlank() },
+                info.type.takeIf { it.isNotBlank() },
+                (tmdb?.year?.takeIf { it.isNotBlank() }
+                    ?: info.year.takeIf { it > 0 }?.toString()),
+                info.remarks.takeIf { it.isNotBlank() },
+            ).joinToString("  ·  ")
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(meta, color = Color.White.copy(alpha = 0.88f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val rating = tmdb?.rating?.takeIf { it > 0 }
+            if (rating != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "★ %.1f".format(rating),
+                    color = Color(0xFFF5BD55),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            val overview = tmdb?.overview?.takeIf { it.isNotBlank() }
+                ?: stripHtml(info.content).takeIf { it.isNotBlank() }
+            if (!overview.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    overview,
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(onClick = onToggle),
+                )
+            }
+            if (info.sourceName.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "站源：${info.sourceName}",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        return
+    }
     // 用户壁纸：直接贴上去（有壁纸时提前 return：
     // Padding(8,6,8,4)+Row[海报,元数据]，无卡片无底色无边框无海报水印）
     val wallpaperActive by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
@@ -2581,6 +2729,34 @@ private fun detailMeta(state: DetailUiState): String {
  */
 @Composable
 private fun AmbientBackground(url: String) {
+    if (TvMode.enabled) {
+        // TV 沉浸背景：单张限尺寸图 + 渐变遮罩，不做全屏 blur(24dp) 双层
+        // Crossfade——那是弱盒子详情页卡顿/闪退源。截图式全屏大图效果保留。
+        Box(Modifier.fillMaxSize().background(Color(0xFF141118))) {
+            AsyncImage(
+                model = rememberTvPicModel(url, 1280, 720),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize().alpha(0.62f),
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Black.copy(alpha = 0.66f), Color.Transparent),
+                    ),
+                ),
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                    ),
+                ),
+            )
+        }
+        return
+    }
     Box(Modifier.fillMaxSize()) {
         Crossfade(
             targetState = url,

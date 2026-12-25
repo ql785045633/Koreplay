@@ -116,7 +116,37 @@ fun HomeScreen(
     onFavorite: () -> Unit = {},
     onEnsureSections: () -> Unit = {},
     onSubPageChanged: (Boolean) -> Unit = {},
+    // TV 首页顶部导航用；车机/手机不传、原首页不读，行为不变
+    onOpenLive: () -> Unit = {},
+    onOpenShortDrama: () -> Unit = {},
 ) {
+    // TV 版：FeiPla 式首页（顶栏/分类胶囊/横幅/精选），不走 RFW/Modern 重主题，
+    // 弱盒子下滑不卡。车机/手机 TvMode.enabled=false，原路径零变化。
+    if (com.github.tvbox.osc.mobile.ui.tv.TvMode.enabled) {
+        com.github.tvbox.osc.mobile.ui.tv.TvHomeScreen(
+            state = state,
+            onRetry = onRetry,
+            onGoSettings = onGoSettings,
+            onOpenApi = onOpenApi,
+            onOpenDetail = onOpenDetail,
+            onItemLongPress = onItemLongPress,
+            onSelectCategory = onSelectCategory,
+            onSelectFilter = onSelectFilter,
+            onToggleFilters = onToggleFilters,
+            onLoadMore = onLoadMore,
+            onFolderBack = onFolderBack,
+            onSwitchSite = onSwitchSite,
+            onReorderSites = onReorderSites,
+            onPinSite = onPinSite,
+            onDeleteSite = onDeleteSite,
+            onSearch = onSearch,
+            onHistory = onHistory,
+            onFavorite = onFavorite,
+            onOpenLive = onOpenLive,
+            onOpenShortDrama = onOpenShortDrama,
+        )
+        return
+    }
     // 自定义 .rfwtxt 主题优先：按 DIY 里的规则（接口/站源/分类/横竖屏/设备/深浅色/时段）选出生效主题；
     // 首次加载中也交给主题：喂一份占位数据，画成主题自己版式的骨架（见 RfwSkeleton）；出错、没配接口、主题解析失败仍走原生首页
     val rfwContext = androidx.compose.ui.platform.LocalContext.current

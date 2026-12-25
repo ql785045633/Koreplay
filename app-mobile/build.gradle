@@ -301,7 +301,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             if (variant.buildType == 'debug') {
                 // TV package has its own versionCode line, independent of the car build.
-                output.versionCode.set(variant.flavorName == 'tv' ? 2 : debugPackageVersionCode)
+                output.versionCode.set(variant.flavorName == 'tv' ? 3 : debugPackageVersionCode)
             }
             output.outputFileName.set(fileName)
         }

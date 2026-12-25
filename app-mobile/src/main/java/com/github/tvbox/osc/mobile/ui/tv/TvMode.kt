@@ -1,6 +1,5 @@
 package com.github.tvbox.osc.mobile.ui.tv
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.FocusInteraction
@@ -105,15 +104,14 @@ fun Modifier.tvFocusHighlight(scale: Float = 1.05f): Modifier {
     if (!TvMode.enabled) return this
     return composed {
         var focused by remember { mutableStateOf(false) }
-        val animatedScale by animateFloatAsState(
-            targetValue = if (focused) scale else 1f,
-            label = "tvFocusScale",
-        )
+        // TV 盒子 GPU 弱：焦点放大直接到位，不做弹簧动画逐帧重绘大海报，
+        // 遥控快速下滑时不卡。描边本身已足够定位焦点。
         this
             .onFocusChanged { focused = it.hasFocus }
             .graphicsLayer {
-                scaleX = animatedScale
-                scaleY = animatedScale
+                val s = if (focused) scale else 1f
+                scaleX = s
+                scaleY = s
             }
             .then(
                 if (focused) {

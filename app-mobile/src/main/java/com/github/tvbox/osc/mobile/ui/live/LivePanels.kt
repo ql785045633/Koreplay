@@ -57,6 +57,7 @@ import com.github.tvbox.osc.mobile.data.live.LiveEpgDay
 import com.github.tvbox.osc.mobile.data.live.LiveEpgDays
 import com.github.tvbox.osc.mobile.data.live.LiveEpgProgram
 import com.github.tvbox.osc.mobile.data.live.LiveUiState
+import com.github.tvbox.osc.mobile.ui.tv.TvMode
 import com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore
 import com.github.tvbox.osc.mobile.ui.wallpaper.isActive
 import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
@@ -148,7 +149,7 @@ fun ChannelBrowser(
     dense: Boolean = false,
 ) {
     Row(modifier) {
-        GroupRail(state, palette, onBrowseGroup, Modifier.width(railWidth).fillMaxHeight(), bottomPadding)
+        GroupRail(state, palette, onBrowseGroup, Modifier.width(if (TvMode.enabled) 142.dp else railWidth).fillMaxHeight(), bottomPadding)
         Box(Modifier.weight(1f).fillMaxHeight()) {
             if (state.browseLocked) {
                 LockedHint(palette, onUnlock = { onBrowseGroup(state.browseGroup) })
@@ -178,18 +179,18 @@ private fun GroupRail(
         contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
     ) {
         item(key = "favorite-channels") {
-            Box(Modifier.fillMaxWidth().height(46.dp).clickable { onBrowseGroup(FAVORITES_GROUP) }, contentAlignment = Alignment.Center) {
-                Text("我的收藏", color = if (state.browseGroup == FAVORITES_GROUP) palette.accent else palette.textSub, fontSize = 13.sp)
+            Box(Modifier.fillMaxWidth().height(if (TvMode.enabled) 58.dp else 46.dp).clickable { onBrowseGroup(FAVORITES_GROUP) }, contentAlignment = Alignment.Center) {
+                Text("我的收藏", color = if (state.browseGroup == FAVORITES_GROUP) palette.accent else palette.textSub, fontSize = if (TvMode.enabled) 16.sp else 13.sp)
             }
         }
         itemsIndexed(state.groups, key = { i, g -> "$i:${g.name}" }) { index, group ->
             val selected = index == state.browseGroup
             val playing = index == state.playGroup
-            val bg by animateColorAsState(if (selected) palette.surface.takeIf { it.alpha > 0f } ?: palette.selected else Color.Transparent, label = "rail")
+            val bg = if (selected) palette.surface.takeIf { it.alpha > 0f } ?: palette.selected else Color.Transparent
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
+                    .height(if (TvMode.enabled) 58.dp else 46.dp)
                     .background(bg)
                     .clickable { onBrowseGroup(index) },
                 contentAlignment = Alignment.Center,
@@ -212,7 +213,7 @@ private fun GroupRail(
                             playing -> palette.accent
                             else -> palette.textSub
                         },
-                        fontSize = 13.sp,
+                        fontSize = if (TvMode.enabled) 16.sp else 13.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -270,20 +271,20 @@ private fun ChannelList(
             val index = if (browsingFavorites) favorites[row].second else row
             val channel = state.groups[group].channels[index]
             val current = group == state.playGroup && index == state.playChannel
-            val bg by animateColorAsState(if (current) palette.selected else Color.Transparent, label = "ch")
+            val bg = if (current) palette.selected else Color.Transparent
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(bg)
                     .clickable { onSelectChannel(group, index) }
-                    .padding(horizontal = 8.dp, vertical = if (dense) 6.dp else 7.dp),
+                    .padding(horizontal = if (TvMode.enabled) 12.dp else 8.dp, vertical = if (TvMode.enabled) 13.dp else if (dense) 6.dp else 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ChannelLogo(
                     url = if (current) state.logo.ifBlank { channel.logo } else channel.logo,
                     name = channel.name,
-                    height = if (dense) 28.dp else 32.dp,
+                    height = if (TvMode.enabled) 40.dp else if (dense) 28.dp else 32.dp,
                     dark = state.darkLogo,
                 )
                 Spacer(Modifier.width(8.dp))
@@ -293,7 +294,7 @@ private fun ChannelList(
                             Text(
                                 channel.numberLabel,
                                 color = if (current) palette.accent else palette.textHint,
-                                fontSize = 11.sp,
+                                fontSize = if (TvMode.enabled) 14.sp else 11.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             Spacer(Modifier.width(6.dp))
@@ -301,7 +302,7 @@ private fun ChannelList(
                         Text(
                             channel.name,
                             color = if (current) palette.accent else palette.text,
-                            fontSize = 13.5.sp,
+                            fontSize = if (TvMode.enabled) 17.sp else 13.5.sp,
                             letterSpacing = (-0.2).sp,
                             fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
