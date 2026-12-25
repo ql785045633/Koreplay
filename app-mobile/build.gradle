@@ -38,7 +38,7 @@ def productPackageVersionCode = { String productVersion ->
     code.intValue()
 }
 // BYD fork: bumped from 19 so the fixed-signature build installs over earlier rounds.
-def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(22)
+def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(23)
 
 android {
     compileSdk 37
@@ -301,7 +301,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             if (variant.buildType == 'debug') {
                 // TV package has its own versionCode line, independent of the car build.
-                output.versionCode.set(variant.flavorName == 'tv' ? 1 : debugPackageVersionCode)
+                output.versionCode.set(variant.flavorName == 'tv' ? 2 : debugPackageVersionCode)
             }
             output.outputFileName.set(fileName)
         }

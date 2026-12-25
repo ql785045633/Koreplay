@@ -44,6 +44,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.QrCode
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
@@ -91,6 +93,7 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.BaseThemeOverlay
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Refresh
+import com.github.tvbox.osc.mobile.BuildConfig
 import com.github.tvbox.osc.mobile.data.ApiConfigViewModel
 import com.github.tvbox.osc.mobile.data.ApiLine
 import com.github.tvbox.osc.mobile.data.ApiStatus
@@ -137,6 +140,8 @@ fun ApiConfigScreen(
     var dragDelta by remember { mutableFloatStateOf(0f) }
     var cardHeight by remember { mutableIntStateOf(0) }
     var showCustomSourceDialog by remember { mutableStateOf(false) }
+    var showQrPair by remember { mutableStateOf(false) }
+    var showQrScan by remember { mutableStateOf(false) }
     var showCustomSourcesDialog by remember { mutableStateOf(false) }
     var showScriptStoragePermission by remember { mutableStateOf(false) }
     var pendingScriptSyncCallback by remember { mutableStateOf<((LocalScriptSourceStore.SyncResult) -> Unit)?>(null) }
@@ -228,6 +233,10 @@ fun ApiConfigScreen(
             SettingsTopIcon(Icons.Rounded.Refresh, "刷新本地 py/js 站源") { syncLocalScripts() }
             SettingsTopIcon(Icons.Rounded.Link, "添加自定义站源") { showCustomSourceDialog = true }
             SettingsTopIcon(Icons.Rounded.FolderOpen, "批量导入 py/js 站源", pickLocalScripts)
+            SettingsTopIcon(Icons.Rounded.QrCode, "扫码输入接口（手机扫码填地址）") { showQrPair = true }
+            if (!BuildConfig.TV_MODE && hasCamera(context)) {
+                SettingsTopIcon(Icons.Rounded.QrCodeScanner, "摄像头扫码添加接口") { showQrScan = true }
+            }
             SettingsTopIcon(Icons.Rounded.Add, "新增接口") {
                 editing = null
                 showEdit = true
@@ -343,6 +352,26 @@ fun ApiConfigScreen(
                 }
             }
         }
+    }
+
+    if (showQrPair) {
+        QrPairDialog(
+            onDismiss = { showQrPair = false },
+            onReceived = { entries, setActive ->
+                vm.addScannedLines(activity, entries, setActive) { if (setActive) onApplied() }
+            },
+        )
+    }
+
+    if (showQrScan) {
+        QrScanDialog(
+            onDismiss = { showQrScan = false },
+            onReceived = { entries, setActive ->
+                val added = vm.addScannedLines(activity, entries, setActive) { if (setActive) onApplied() }
+                if (added > 0) Toast.makeText(context, "已扫码添加 $added 条接口", Toast.LENGTH_SHORT).show()
+                added
+            },
+        )
     }
 
     if (showEdit) {

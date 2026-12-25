@@ -275,6 +275,24 @@ class ApiConfigViewModel : ViewModel() {
         if (original == null || wasActive) activate(activity, url, onDone) else onDone()
     }
 
+    /** 扫码/局域网网页批量添加接口（去重，已有同 URL 更新名称并置顶）。返回加入条数。 */
+    fun addScannedLines(
+        activity: Activity,
+        entries: List<Pair<String, String>>,
+        setActive: Boolean,
+        onDone: () -> Unit = {},
+    ): Int {
+        val clean = entries.filter { it.second.isNotBlank() }.distinctBy { it.second }
+        if (clean.isEmpty()) return 0
+        writeLines { list ->
+            val urls = clean.map { it.second }.toSet()
+            list.removeAll { HistoryHelper.getApiLineUrl(it) in urls }
+            list.addAll(0, clean.map { HistoryHelper.buildApiLine(it.first, it.second) })
+        }
+        if (setActive) activate(activity, clean.first().second, onDone) else onDone()
+        return clean.size
+    }
+
     /** 切换到某条已保存的接口；force 用于失败后原地重试 */
     fun apply(line: ApiLine, activity: Activity, force: Boolean = false, onDone: () -> Unit) {
         if (LocalScriptSourceStore.isAggregate(line.url)) {
