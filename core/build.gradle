@@ -32,8 +32,14 @@ android {
             dimension "mode"
             minSdk 24
             ndk {
-                // Build Python and native runtime plugins for both ARM ABIs.
                 abiFilters 'arm64-v8a'
+            }
+        }
+        tv {
+            dimension "mode"
+            minSdk 24
+            ndk {
+                abiFilters 'armeabi-v7a'
             }
         }
     }
@@ -41,6 +47,9 @@ android {
     // python flavor 名与 src/python 目录同名，走 AGP 默认约定，无需显式声明
     sourceSets {
         universal {
+            java.srcDirs += 'src/python/java'
+        }
+        tv {
             java.srcDirs += 'src/python/java'
         }
     }
@@ -108,4 +117,5 @@ dependencies {
     api project(":player")
     api project(":quickjs")
     universalImplementation project(":pyramid")
+    tvImplementation project(":pyramid")
 }

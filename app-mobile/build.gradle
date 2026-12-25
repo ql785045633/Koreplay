@@ -107,9 +107,23 @@ android {
         universal {
             dimension "mode"
             minSdk 26
+            buildConfigField 'boolean', 'TV_MODE', 'false'
             ndk {
-                // The host APK and its runtime plugins cover both supported ARM ABIs.
+                // BYD car build: arm64 only.
                 abiFilters 'arm64-v8a'
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
+        }
+        // TV box build: 32-bit armeabi-v7a (most TV boxes), leanback entry,
+        // D-pad focus UI gated by BuildConfig.TV_MODE. Separate package so it
+        // coexists with the car build; same fixed debug signing.
+        tv {
+            dimension "mode"
+            minSdk 26
+            applicationIdSuffix '.tv'
+            buildConfigField 'boolean', 'TV_MODE', 'true'
+            ndk {
+                abiFilters 'armeabi-v7a'
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('app-mobile/proguard-rules.pro'), rootProject.file('core/proguard-python.pro')
         }
@@ -286,7 +300,8 @@ androidComponents {
         def fileName = "Koreplay_Mobile_${variant.buildType}-${variant.flavorName}.apk"
         variant.outputs.forEach { output ->
             if (variant.buildType == 'debug') {
-                output.versionCode.set(debugPackageVersionCode)
+                // TV package has its own versionCode line, independent of the car build.
+                output.versionCode.set(variant.flavorName == 'tv' ? 1 : debugPackageVersionCode)
             }
             output.outputFileName.set(fileName)
         }
@@ -374,4 +389,13 @@ def verifyArm64Node = tasks.register('verifyArm64Node') {
 }
 tasks.matching { it.name in ['preBuild', 'preUniversalDebugBuild', 'preUniversalReleaseBuild'] }.configureEach {
     dependsOn syncChangelog, verifyArm64Node
+}
+
+// The byd-car workflow builds assembleUniversalDebug and uploads every APK under
+// outputs/apk; depend on the TV variant so the 32-bit TV APK ships in the same
+// artifact without editing the workflow file. Pass -PskipTv to build car only.
+if (!project.hasProperty('skipTv')) {
+    tasks.matching { it.name == 'assembleUniversalDebug' }.configureEach {
+        dependsOn 'assembleTvDebug'
+    }
 }

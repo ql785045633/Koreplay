@@ -104,7 +104,10 @@ fun adaptiveColumns(available: Dp, minCell: Dp, spacing: Dp, min: Int = 1, max: 
  * [available] 是网格的实际可用宽度（BoxWithConstraints.maxWidth）。
  */
 fun posterColumns(available: Dp, portrait: Int = 3, cell: Dp = 120.dp): Int =
-    if (available < 520.dp) portrait else adaptiveColumns(available, cell, 10.dp, min = portrait, max = 10)
+    if (com.github.tvbox.osc.mobile.ui.tv.TvMode.enabled) {
+        // TV: bigger cells, at most 6 across.
+        adaptiveColumns(available, maxOf(cell, 150.dp), 14.dp, min = 3, max = 6)
+    } else if (available < 520.dp) portrait else adaptiveColumns(available, cell, 10.dp, min = portrait, max = 10)
 
 /**
  * 横屏时主框架左侧导航栏占去的宽度（含左侧安全区）。Tab 页把内容往右让这么多，

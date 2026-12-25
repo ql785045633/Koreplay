@@ -52,6 +52,7 @@ import com.github.tvbox.osc.mobile.ui.modern.ModernListCard
 import com.github.tvbox.osc.mobile.ui.modern.ModernPosterCard
 import com.github.tvbox.osc.mobile.ui.modern.ModernTextCard
 import com.github.tvbox.osc.mobile.ui.theme.isModernUi
+import com.github.tvbox.osc.mobile.ui.tv.tvFocusHighlight
 
 /** 海报比例，与 T4Style 的默认 ratio 一致 */
 const val POSTER_RATIO = 0.75f
@@ -129,7 +130,7 @@ fun PosterCard(
     val scheme = MaterialTheme.colorScheme
     val shape = if (oval) CircleShape else themedShape(8.dp)
     Column(
-        modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier.tvFocusHighlight().combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(
             Modifier
@@ -199,7 +200,7 @@ fun BannerCard(
         return
     }
     val scheme = MaterialTheme.colorScheme
-    Column(modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+    Column(modifier.tvFocusHighlight().combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -270,6 +271,7 @@ fun ListCard(
             .padding(bottom = 12.dp)
             .clip(themedShape(12.dp))
             .background(scheme.surfaceContainer)
+            .tvFocusHighlight()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(12.dp),
     ) {
@@ -342,6 +344,7 @@ fun CompactCard(
             .clip(themedShape(12.dp))
             .background(scheme.surfaceContainerHigh)
             .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.45f), themedShape(12.dp))
+            .tvFocusHighlight()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
@@ -419,6 +422,7 @@ fun TextListCard(
             .clip(themedShape(12.dp))
             .background(scheme.surfaceContainer.copy(alpha = 0.72f))
             .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.35f), themedShape(12.dp))
+            .tvFocusHighlight()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
     ) {
@@ -487,6 +491,7 @@ fun LargeCard(
             .fillMaxWidth()
             .clip(themedShape(16.dp))
             .background(scheme.surfaceContainer)
+            .tvFocusHighlight()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(

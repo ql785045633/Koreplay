@@ -122,6 +122,13 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.focusGroup
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -142,6 +149,7 @@ import com.github.tvbox.osc.mobile.data.Episode
 import com.github.tvbox.osc.mobile.data.PlaySource
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
+import com.github.tvbox.osc.mobile.ui.tv.TvMode
 import com.github.tvbox.osc.mobile.ui.danmaku.warmDanmakuAvatars
 import com.github.tvbox.osc.util.PlayerHelper
 import java.text.SimpleDateFormat
@@ -367,7 +375,46 @@ fun PlayerHost(
     Box(
         modifier
             .background(Color.Black)
-            .testTag(if (fullscreen) "playerFullscreen" else "playerInline"),
+            .testTag(if (fullscreen) "playerFullscreen" else "playerInline")
+            .then(
+                if (TvMode.enabled && fullscreen) {
+                    // Remote control: with chrome hidden, Left/Right seek and
+                    // Up/Down/Menu summon the chrome; with chrome visible the
+                    // D-pad moves focus between buttons as usual. Center/Enter
+                    // reaches here only when no focused button consumed it, so
+                    // it toggles play/pause. Back stays with BackHandler.
+                    Modifier
+                        .focusGroup()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || controls || locked || pip) {
+                                false
+                            } else {
+                                when (event.key) {
+                                    Key.DirectionLeft -> { session.skipBack(); true }
+                                    Key.DirectionRight -> { session.skipForward(); true }
+                                    Key.DirectionUp, Key.DirectionDown, Key.Menu -> {
+                                        controls = true; true
+                                    }
+                                    else -> false
+                                }
+                            }
+                        }
+                        .onKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && started && !locked &&
+                                (event.key == Key.DirectionCenter || event.key == Key.Enter ||
+                                    event.key == Key.NumPadEnter || event.key == Key.MediaPlayPause)
+                            ) {
+                                session.togglePlay()
+                                controls = true
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         // Keep the cover behind the Android subtitle views, including bitmap cues.
         if (started && session.audioOnly) {
