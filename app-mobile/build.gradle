@@ -38,7 +38,7 @@ def productPackageVersionCode = { String productVersion ->
     code.intValue()
 }
 // BYD fork: bumped from 19 so the fixed-signature build installs over earlier rounds.
-def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(24)
+def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(25)
 
 android {
     compileSdk 37
@@ -301,7 +301,7 @@ androidComponents {
         variant.outputs.forEach { output ->
             if (variant.buildType == 'debug') {
                 // TV package has its own versionCode line, independent of the car build.
-                output.versionCode.set(variant.flavorName == 'tv' ? 3 : debugPackageVersionCode)
+                output.versionCode.set(variant.flavorName == 'tv' ? 4 : debugPackageVersionCode)
             }
             output.outputFileName.set(fileName)
         }
@@ -399,3 +399,60 @@ if (!project.hasProperty('skipTv')) {
         dependsOn 'assembleTvDebug'
     }
 }
+
+// ---- All-plugins integration: SSH extension (koreplay-plugin-sdk plugins/ssh 0.3.0) ----
+// JSch sources are relocated into ext.ssh.transport.jsch exactly like the SDK plugin
+// build (Java 8 sources, Android profile patches in plugin-src/ssh/android-jsch.gradle),
+// compiled as a closure from JSch.java, then packaged as a jar dependency of the app.
+def jschSources = configurations.create('jschSources') {
+    canBeConsumed = false
+    transitive = false
+}
+dependencies.add(jschSources.name, 'com.github.mwiede:jsch:2.28.9:sources@jar')
+def transportPackage = 'com.github.tvbox.osc.mobile.ext.ssh.transport.jsch'
+def transportPath = transportPackage.replace('.', '/')
+def jschSourceDir = layout.buildDirectory.dir('generated/jsch/java')
+def relocateJsch = tasks.register('relocateJschSources', Sync) {
+    from({ zipTree(jschSources.singleFile) }) {
+        include 'com/jcraft/jsch/**/*.java'
+        eachFile { path = path.replace('com/jcraft/jsch', transportPath) }
+        filteringCharset = 'UTF-8'
+        filter { line -> line.replace('com.jcraft.jsch', transportPackage) }
+    }
+    includeEmptyDirs = false
+    into jschSourceDir
+    def profile = file('plugin-src/ssh/android-jsch.gradle')
+    inputs.file profile
+    doLast {
+        def config = jschSourceDir.get().file(transportPath + '/JSch.java').asFile
+        config.setText(androidJschProfile(config.getText('UTF-8'), transportPackage), 'UTF-8')
+        def sftp = jschSourceDir.get().file(transportPath + '/ChannelSftp.java').asFile
+        sftp.setText(androidSftpProfile(sftp.getText('UTF-8')), 'UTF-8')
+        def resize = jschSourceDir.get().file(transportPath + '/RequestWindowChange.java').asFile
+        def upstream = resize.getText('UTF-8')
+        def marker = 'super.request(session, channel);'
+        if (upstream.count(marker) != 1) throw new GradleException('Review JSch window-change semantics')
+        resize.setText(upstream.replace(marker, marker + '\n    setReply(false);'), 'UTF-8')
+    }
+}
+apply from: 'plugin-src/ssh/android-jsch.gradle'
+def compileJsch = tasks.register('compileJsch', JavaCompile) {
+    dependsOn relocateJsch
+    source jschSourceDir.map { it.file(transportPath + '/JSch.java') }
+    inputs.dir jschSourceDir
+    options.sourcepath = files(jschSourceDir)
+    options.release = 8
+    options.encoding = 'UTF-8'
+    options.incremental = false
+    options.compilerArgs.add('-implicit:class')
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('classes/jsch')
+}
+def jschJar = tasks.register('jschJar', Jar) {
+    dependsOn compileJsch
+    from compileJsch.flatMap { it.destinationDirectory }
+    from('plugin-src/ssh/licenses') { into 'META-INF/licenses' }
+    archiveFileName = 'jsch-transport.jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+}
+dependencies { implementation files(jschJar.flatMap { it.archiveFile }) }
