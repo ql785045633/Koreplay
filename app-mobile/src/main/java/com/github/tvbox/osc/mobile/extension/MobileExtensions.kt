@@ -19,9 +19,13 @@ object MobileExtensions {
 
     val registry: ExtensionRegistry by lazy { load() }
 
-    private fun installedIds(): List<String> =
-        if (BuildConfig.DEBUG) BuildConfig.DEBUG_EXTENSIONS.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    private fun installedIds(): List<String> {
+        val ids = if (BuildConfig.DEBUG) BuildConfig.DEBUG_EXTENSIONS.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         else CapabilityBootstrap.extensionIds().sorted()
+        // BYD car build: drop the demo calculator from the floating navigation.
+        // TV build keeps the upstream extension set unchanged.
+        return if (BuildConfig.TV_MODE) ids else ids.filter { it != "demo" }
+    }
 
     @Synchronized
     private fun load(): ExtensionRegistry {

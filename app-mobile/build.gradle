@@ -38,7 +38,7 @@ def productPackageVersionCode = { String productVersion ->
     code.intValue()
 }
 // BYD fork: bumped from 19 so the fixed-signature build installs over earlier rounds.
-def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(23)
+def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(24)
 
 android {
     compileSdk 37

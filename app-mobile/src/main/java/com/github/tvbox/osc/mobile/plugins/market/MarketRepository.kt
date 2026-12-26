@@ -41,6 +41,22 @@ import org.json.JSONObject
 
 internal class MarketRepository(private val context: Context) {
     private val preferences = context.getSharedPreferences("plugin-market", Context.MODE_PRIVATE)
+
+    init {
+        // BYD car build: preset the official plugin-market catalog so the market
+        // opens connected, no manual JSON source entry on the head unit.
+        // Seeded once only: clearing the source afterwards sticks. TV unchanged.
+        // Note: this debug monolith already bundles every plugin and cannot
+        // install official signed .koreplugin packages; installPlugin() says
+        // so plainly instead of pretending success.
+        if (!BuildConfig.TV_MODE && !preferences.getBoolean("carMarketSeeded", false)) {
+            val editor = preferences.edit().putBoolean("carMarketSeeded", true)
+            if (preferences.getString("source", "").isNullOrBlank()) {
+                editor.putString("source", CAR_MARKET_CATALOG_URL).putLong("checkedAt", 0)
+            }
+            editor.apply()
+        }
+    }
     private val cache = File(context.noBackupFilesDir, "market/catalog.json")
     private val cacheLock = Any()
     private val network = MarketNetwork()
@@ -204,6 +220,8 @@ internal class MarketRepository(private val context: Context) {
     }
 
     companion object {
+        const val CAR_MARKET_CATALOG_URL =
+            "https://raw.githubusercontent.com/ingriddaleusag-dotcom/Koreplay-site/main/market/catalog.json"
         const val MAX_CATALOG_BYTES = 16L * 1024 * 1024
         const val MAX_APK_BYTES = 512L * 1024 * 1024
     }
