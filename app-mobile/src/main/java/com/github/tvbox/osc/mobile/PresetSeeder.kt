@@ -165,7 +165,7 @@ object PresetSeeder {
         }
         val process = builder.start()
         synchronized(processes) { processes[service.id] = process }
-        Log.i(TAG, "ds service ${service.id} started pid=${runCatching { process.pid() }.getOrNull()}")
+        Log.i(TAG, "ds service ${service.id} started")
     }
 
     private fun portListening(port: Int): Boolean = runCatching {
