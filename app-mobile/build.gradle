@@ -38,7 +38,7 @@ def productPackageVersionCode = { String productVersion ->
     code.intValue()
 }
 // BYD fork: bumped from 19 so the fixed-signature build installs over earlier rounds.
-def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(25)
+def debugPackageVersionCode = providers.gradleProperty('mobileVersionCode').map { it.toInteger() }.orElse(26)
 
 android {
     compileSdk 37
@@ -47,7 +47,7 @@ android {
         missingDimensionStrategy 'playbackEngine', 'media3'
         applicationId 'com.koreplay.mobile'
         targetSdk 28
-        versionName '1.6.0'
+        versionName '2.0.0'
         versionCode productPackageVersionCode(versionName)
         buildConfigField 'String', 'HOST_COMPONENT_VERSION', '"' + hostComponentVersion + '"'
         buildConfigField 'int', 'HOST_COMPONENT_VERSION_CODE', hostComponentVersionCode.toString()
@@ -308,9 +308,28 @@ androidComponents {
     }
 }
 
+// BYD fork: module-sdk.jar is stored base64-encoded (libs/module-sdk.jar.b64,
+// same approach as debug.keystore.b64 above) so it can travel through text-only
+// push channels; decode it back to libs/ at configuration time. Re-decode
+// whenever the checked-in .b64 changes so a stale jar never survives an update.
+def moduleSdkJar = file('libs/module-sdk.jar')
+def moduleSdkB64 = file('libs/module-sdk.jar.b64')
+if (moduleSdkB64.isFile()) {
+    def decodedSdk = moduleSdkB64.text.decodeBase64()
+    if (!moduleSdkJar.isFile() || moduleSdkJar.bytes != decodedSdk) {
+        moduleSdkJar.parentFile.mkdirs()
+        moduleSdkJar.bytes = decodedSdk
+    }
+}
+
 dependencies {
     testImplementation 'org.json:json:20160810'
     implementation project(":core")
+    // VodPlus VPM module SDK (GPL-3.0), see NOTICE
+    implementation files('libs/module-sdk.jar')
+    // 官方协议：ModuleUi 由宿主提供 Material 组件（版本与官方 host-api.gradle 对齐），
+    // 模块以 compileOnly 链接、不打包。缺失时用 ModuleUi 的模块建页即 NoClassDefFoundError。
+    implementation 'com.google.android.material:material:1.13.0'
 
     implementation platform('androidx.compose:compose-bom:2026.09.00')
     implementation 'androidx.compose.ui:ui'
@@ -364,15 +383,19 @@ def syncChangelog = tasks.register('syncChangelog') {
         sb << '    data class Entry(val hash: String, val date: String, val message: String)\n\n'
         sb << '    val entries: List<Entry> = listOf(\n'
         def count = 0
-        text.readLines().findAll { it.trim() }.findAll { !it.split('\\|', 3)[2].startsWith('chore:') }.each { line ->
+        text.readLines().each { line ->
             def parts = line.split('\\|', 3)
-            if (parts.length == 3) {
+            if (parts.length == 3 && !parts[2].startsWith('chore:')) {
                 def message = parts[2].replace('\\', '\\\\').replace('"', '\\"')
                 sb << '        Entry("' << parts[0] << '", "' << parts[1] << '", "' << message << '"),\n'
                 count++
             }
         }
         sb << '    )\n}\n'
+        if (process.exitValue() != 0 || count == 0) {
+            logger.warn('无法读取 Git 提交记录，保留现有更新日志')
+            return
+        }
         out.withWriter('UTF-8') { it.write(sb.toString()) }
         logger.lifecycle("更新日志：同步 $count 条提交")
     }
