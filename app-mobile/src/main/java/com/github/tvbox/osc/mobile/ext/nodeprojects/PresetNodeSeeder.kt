@@ -125,7 +125,15 @@ object PresetNodeSeeder {
 
     private fun decodeAsset(context: Context, asset: String, target: File) {
         target.parentFile?.mkdirs()
-        val text = context.assets.open(asset).use { it.readBytes() }
+        val parts = generateSequence(1) { it + 1 }
+            .map { "$asset.$it" }
+            .takeWhile { runCatching { context.assets.open(it).close() }.isSuccess }
+            .toList()
+        val text = if (parts.isEmpty()) {
+            context.assets.open(asset).use { it.readBytes() }
+        } else {
+            parts.fold(ByteArray(0)) { acc, part -> acc + context.assets.open(part).use { it.readBytes() } }
+        }
         target.writeBytes(Base64.decode(text, Base64.DEFAULT))
     }
 
