@@ -63,6 +63,9 @@ captures/
 *.keystore
 keystore.properties
 
+# Decoded at build time from libs/module-sdk.jar.b64 (see app-mobile/build.gradle)
+app-mobile/libs/module-sdk.jar
+
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild
 .cxx/

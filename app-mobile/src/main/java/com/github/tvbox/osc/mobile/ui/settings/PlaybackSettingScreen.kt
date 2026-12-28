@@ -19,6 +19,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -50,7 +52,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.tvbox.osc.mobile.ui.player.PipController
+import com.github.tvbox.osc.mobile.data.history.SharedHistoryPrefs
+import com.github.tvbox.osc.mobile.data.history.SharedHistoryStore
 import com.github.tvbox.osc.mobile.ui.player.FullscreenOrientation
+import com.github.tvbox.osc.mobile.ui.player.FallbackWait
 import com.github.tvbox.osc.mobile.ui.player.PlaybackPrefs
 import com.github.tvbox.osc.util.DanmuHelper
 import com.github.tvbox.osc.util.PlayerHelper
@@ -134,8 +139,11 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     }
     val pipHideDanmaku = remember(resetKey) { Pref(PlaybackPrefs.pipHideDanmaku) { PlaybackPrefs.pipHideDanmaku = it } }
     val bgPlay = remember(resetKey) { Pref(PlaybackPrefs.backgroundPlay) { PlaybackPrefs.backgroundPlay = it } }
+    val crossAreaMini = remember(resetKey) { Pref(PlaybackPrefs.crossAreaMini) { PlaybackPrefs.crossAreaMini = it } }
     val audioFocus = remember(resetKey) { Pref(PlaybackPrefs.audioFocus) { PlaybackPrefs.audioFocus = it } }
     val noisyPause = remember(resetKey) { Pref(PlaybackPrefs.noisyPause) { PlaybackPrefs.noisyPause = it } }
+    val fallbackWait = remember(resetKey) { Pref(PlaybackPrefs.fallbackWait) { PlaybackPrefs.fallbackWait = it } }
+    val autoFallback = remember(resetKey) { Pref(PlaybackPrefs.autoFallback) { PlaybackPrefs.autoFallback = it } }
     val autoNext = remember(resetKey) { Pref(PlaybackPrefs.autoNext) { PlaybackPrefs.autoNext = it } }
     val nextPreload = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodePreload) { PlaybackPrefs.nextEpisodePreload = it } }
     val nextPrecache = remember(resetKey) { Pref(PlaybackPrefs.nextEpisodePrecache) { PlaybackPrefs.nextEpisodePrecache = it } }
@@ -157,6 +165,7 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
     }
     val cellularHint = remember(resetKey) { Pref(PlaybackPrefs.cellularHint) { PlaybackPrefs.cellularHint = it } }
     val danmakuToast = remember(resetKey) { Pref(PlaybackPrefs.danmakuToast) { PlaybackPrefs.danmakuToast = it } }
+    val panLinkCheck = remember(resetKey) { Pref(PlaybackPrefs.panLinkCheck) { PlaybackPrefs.panLinkCheck = it } }
     val frameDanmaku = remember(resetKey) { Pref(DanmuHelper.useFrameEngine()) { DanmuHelper.setFrameEngine(it) } }
     val doubleTap = remember(resetKey) { Pref(PlaybackPrefs.doubleTap) { PlaybackPrefs.doubleTap = it } }
     val seekStep = remember(resetKey) { Pref(PlaybackPrefs.seekStep) { PlaybackPrefs.seekStep = it } }
@@ -256,6 +265,21 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
             }
         }
 
+        SettingsGroup(
+            "站内小窗",
+            footer = "只控制 App 内的跨页面小窗，不影响系统画中画。关闭后按返回直接结束播放，正在显示的小窗会立即关闭。",
+        ) {
+            SettingsSwitchRow(
+                title = "跨区域小窗",
+                icon = Icons.Rounded.OpenInFull,
+                iconColor = SettingsTint.Indigo,
+                subtitle = "离开详情页后，视频在可拖动的站内小窗继续播放",
+                checked = crossAreaMini.value,
+                onCheckedChange = crossAreaMini::set,
+                divider = false,
+            )
+        }
+
         SettingsGroup("画中画") {
             if (!pipSupported || !pipAllowed) {
                 SettingsBlock {
@@ -320,6 +344,30 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
             )
         }
 
+        SettingsGroup(
+            "记录与续播",
+            footer = "共享记录只存本机。关掉后不再写入也不再提示，已有共享记录可用下方按钮清除，各站自己的历史不受影响。",
+        ) {
+            SettingsSwitchRow(
+                title = "跨站源共享播放记录",
+                icon = Icons.Rounded.PlayCircle,
+                iconColor = SettingsTint.Blue,
+                subtitle = "在 A 站看到的进度，换 B 站打开同一部剧时可继续观看",
+                checked = SharedHistoryPrefs.enabled,
+                onCheckedChange = { SharedHistoryPrefs.enabled = it },
+            )
+            SettingsBlock(divider = false) {
+                Text(
+                    "清除共享记录",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.clickable {
+                        SharedHistoryStore.clear()
+                        Toast.makeText(context, "共享记录已清除", Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+        }
+
         SettingsGroup("播放行为") {
             SettingsSwitchRow(
                 title = "自动播放",
@@ -337,6 +385,26 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 checked = playerBg.value,
                 onCheckedChange = playerBg::set,
             )
+            SettingsSwitchRow(
+                title = "播放失败自动换源",
+                icon = Icons.Rounded.PlayCircle,
+                iconColor = SettingsTint.Green,
+                subtitle = "点播失败先切换线路，再向其他可搜索站源查询同名影片并续播",
+                checked = autoFallback.value,
+                onCheckedChange = autoFallback::set,
+            )
+            if (autoFallback.value) {
+                SettingsBlock(
+                    title = "自动换源等待时间",
+                    hint = when (fallbackWait.value) {
+                        FallbackWait.DEFAULT -> "首次起播等待 45 秒，播放中缓冲等待 30 秒。明确报错时提前换源。"
+                        FallbackWait.ERROR_ONLY -> "仅在解析失败或播放器报错时换源，持续加载不会触发换源。"
+                        else -> "首次起播和中途缓冲使用相同等待时间。明确报错时提前换源。"
+                    },
+                ) {
+                    SettingsChoices(FallbackWait.entries.map { it to it.label }, fallbackWait.value, fallbackWait::set, columns = 2)
+                }
+            }
             SettingsSwitchRow(
                 title = "自动播放下一集",
                 icon = Icons.Rounded.PlayCircle,
@@ -435,6 +503,14 @@ fun PlaybackSettingScreen(onBack: () -> Unit, onOpenEpisodeRules: () -> Unit = {
                 subtitle = "关闭后弹幕加载、搜索、自动匹配、连接等提示都不再弹出",
                 checked = danmakuToast.value,
                 onCheckedChange = danmakuToast::set,
+            )
+            SettingsSwitchRow(
+                title = "网盘链接有效性检测",
+                icon = Icons.Rounded.Link,
+                iconColor = SettingsTint.Teal,
+                subtitle = "在选集列表自动检测夸克、阿里、百度等网盘分享是否失效，关闭后不再主动请求",
+                checked = panLinkCheck.value,
+                onCheckedChange = panLinkCheck::set,
             )
             SettingsSwitchRow(
                 title = "逐帧弹幕引擎",

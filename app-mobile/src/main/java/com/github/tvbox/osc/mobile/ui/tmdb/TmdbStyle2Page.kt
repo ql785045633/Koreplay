@@ -119,6 +119,8 @@ import com.github.tvbox.osc.mobile.tmdb.TmdbItem
 import com.github.tvbox.osc.mobile.tmdb.TmdbImage
 import com.github.tvbox.osc.mobile.tmdb.TmdbImages
 import com.github.tvbox.osc.mobile.tmdb.TmdbStore
+import com.github.tvbox.osc.mobile.ui.detail.PanLinkBadge
+import com.github.tvbox.osc.mobile.ui.detail.PanLinkBadgeStyle
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModel
 import com.github.tvbox.osc.mobile.ui.image.rememberPicModelFade
 import com.github.tvbox.osc.mobile.ui.trailer.ImdbTrailerPreview
@@ -157,6 +159,7 @@ private fun style2Glyph(name: String, path: String, width: Float = 1.7f, filled:
     ).build()
 private val Style2BackGlyph = style2Glyph("Style2Back", "M15 18l-6-6 6-6", 2.2f)
 private val Style2PlayGlyph = style2Glyph("Style2Play", "M8 5v14l11-7z", filled = true)
+private val Style2EditGlyph = style2Glyph("Style2Edit", "M4 16l12-12 4 4-12 12H4zM14 6l4 4")
 private val Style2MatchGlyph = style2Glyph("Style2Match", "M21 21l-5-5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0")
 private val Style2EpisodesGlyph = style2Glyph("Style2Episodes", "M4 7h2m4 0h10M4 12h2m4 0h10M4 17h2m4 0h10")
 private val Style2RefreshGlyph = style2Glyph("Style2Refresh", "M20 5v5h-5 M19.4 9a8 8 0 1 0 .2 6")
@@ -177,6 +180,7 @@ internal fun TmdbStyle2Page(
     tmdbId: Int, isMovie: Boolean, vm: TmdbDetailViewModel, vodRef: TmdbVodRef?, canShowEpisodes: Boolean,
     preview: TmdbPreviewPlayback?, actions: List<TmdbAction>, onPlay: () -> Unit, onBack: () -> Unit,
     onOpenItem: (Int, Boolean) -> Unit, onOpenEditMatch: () -> Unit, onEpisodes: () -> Unit,
+    onSearchSource: () -> Unit = {},
     onOpenPerson: (Int) -> Unit, trailers: List<ImdbTrailer>, onTrailer: (ImdbTrailer) -> Unit,
     previewEnabled: Boolean, onSkip: (() -> Unit)?, onAction: (TmdbAction) -> Unit,
     onArtwork: (PortraitSheetArtwork) -> Unit, landscape: Boolean,
@@ -495,7 +499,8 @@ internal fun TmdbStyle2Page(
                         val infoAlignment = if (landscape) Alignment.Start else Alignment.CenterHorizontally
                         val infoTextAlignment = if (landscape) TextAlign.Start else TextAlign.Center
                         val secondary = buildList {
-                            if (vodRef != null) add(Style2HeroAction(Style2MatchGlyph, "编辑匹配", onOpenEditMatch))
+                            add(Style2HeroAction(Style2MatchGlyph, "搜索站源", onSearchSource))
+                            if (vodRef != null) add(Style2HeroAction(Style2EditGlyph, "编辑匹配", onOpenEditMatch))
                             if (canShowEpisodes) add(Style2HeroAction(Style2EpisodesGlyph, "选集", onEpisodes))
                             if (canShowEpisodes || landscape) actions.forEach { action -> add(Style2HeroAction(when (action.id) {
                                 "zhuiju.follow" -> Style2FollowGlyph; "zhuiju.review" -> Style2ReviewGlyph; else -> action.icon
@@ -958,7 +963,8 @@ private fun Style2SeasonEpisodes(
                     itemsIndexed(episodes, key = { i, ep -> "${ep.id}:${ep.episodeNumber}:$i" }) { index, ep ->
                         Style2BodyEpisodeCard(ep, seasonNumber, cardWidth, selectedIndex == index,
                             state.tv?.backdropPath ?: state.backdropPath,
-                            when (index) { 0 -> 0f; episodes.lastIndex -> 1f; else -> .5f }) {
+                            when (index) { 0 -> 0f; episodes.lastIndex -> 1f; else -> .5f },
+                            panUrl = preview?.episodeUrl(ep)) {
                             selectedIndex = index
                             scope.launch { list.animateScrollToItem(index, centerOffset) }
                             if (preview?.canPlay(ep) == true) ep.episodeNumber?.let(preview.play)
@@ -971,7 +977,16 @@ private fun Style2SeasonEpisodes(
 }
 
 @Composable
-private fun Style2BodyEpisodeCard(ep: TmdbEpisodeDetail, season: Int, width: Dp, selected: Boolean, fallback: String?, transformOriginX: Float, onClick: () -> Unit) {
+private fun Style2BodyEpisodeCard(
+    ep: TmdbEpisodeDetail,
+    season: Int,
+    width: Dp,
+    selected: Boolean,
+    fallback: String?,
+    transformOriginX: Float,
+    panUrl: String? = null,
+    onClick: () -> Unit,
+) {
     Column(Modifier.width(width).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).graphicsLayer {
             scaleX = if (selected) 1.07f else 1f; scaleY = if (selected) 1.09f else 1f
@@ -984,6 +999,13 @@ private fun Style2BodyEpisodeCard(ep: TmdbEpisodeDetail, season: Int, width: Dp,
             if (!path.isNullOrBlank()) AsyncImage(model = rememberPicModel(TmdbApi.getImageUrl(path, "w500")),
                 contentDescription = ep.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(colorStops = arrayOf(0f to Color.Transparent, .42f to Color.Transparent, 1f to Color.Black.copy(alpha = .64f)))))
+            if (!panUrl.isNullOrBlank()) {
+                PanLinkBadge(
+                    url = panUrl,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    style = PanLinkBadgeStyle.OnMedia,
+                )
+            }
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
                 Text("S${(ep.seasonNumber ?: season).toString().padStart(2, '0')}E${(ep.episodeNumber ?: 0).toString().padStart(2, '0')}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, lineHeight = 13.sp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

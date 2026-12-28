@@ -19,6 +19,7 @@ import com.github.tvbox.osc.mobile.ui.player.PlayerHost
 import com.github.tvbox.osc.mobile.ui.player.PlayerSheet
 import com.github.tvbox.osc.mobile.ui.player.PlayerSheets
 import com.github.tvbox.osc.mobile.ui.player.PlayerSession
+import com.github.tvbox.osc.mobile.ui.player.dispatchPlaybackProgress
 import com.github.tvbox.osc.mobile.ui.player.EpisodeNameOverlay
 import com.github.tvbox.osc.mobile.ui.player.LocalPlayerPanelInline
 import com.github.tvbox.osc.mobile.ui.player.isPagePanel
@@ -154,6 +155,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.sp
+import com.github.tvbox.osc.mobile.ui.modern.modernPalette
 import coil3.compose.AsyncImage
 import com.github.tvbox.osc.mobile.data.DetailInfo
 import com.github.tvbox.osc.mobile.data.DetailUiState
@@ -177,6 +179,11 @@ import com.github.tvbox.osc.mobile.ui.wallpaper.useLightText
 import com.github.tvbox.osc.mobile.ui.wallpaper.secondaryTextColor
 import com.github.tvbox.osc.mobile.ui.theme.isDarkTone
 import kotlinx.coroutines.launch
+import com.fongmi.vodplus.module.detail.DetailSlot
+import com.fongmi.vodplus.module.slot.SlotInfo
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmEvents
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmUiBridge
 
 /** 扩展插件登记的详情页签：插在「简介/剧情」和「推荐/快搜」之间 */
 private val extensionDetailTabs by lazy { com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.detailTabs }
@@ -227,6 +234,10 @@ fun DetailScreen(
     onSelectQuality: (Int) -> Unit = {},
     onSelectEpisode: (Int) -> Unit,
     onPlay: (Int) -> Unit,
+    onConfirmSharedResume: () -> Unit = {},
+    onRejectSharedResume: () -> Unit = {},
+    onCancelFallback: () -> Unit = {},
+    onPlaybackError: (PlayRequest, Long) -> Boolean = { _, _ -> false },
     onRefreshLive: (PlayRequest) -> Boolean = { false },
     onPreloadProgress: (android.content.Context, com.github.tvbox.osc.mobile.data.PreloadProgressSnapshot) -> Unit = { _, _ -> },
     onAttachSeamlessDriver: (com.github.tvbox.osc.mobile.data.SeamlessQueueDriver?) -> Unit = {},
@@ -252,9 +263,15 @@ fun DetailScreen(
     onToggleFavorite: () -> Unit = {},
     /** 播放控制直接收集源状态，后台不依赖页面的生命周期收集与重组。 */
     playbackState: StateFlow<DetailUiState>? = null,
+    /** 主壳传入全局会话；测试/嵌入式调用不传时沿用页面内会话。 */
+    externalSession: PlayerSession? = null,
+    /** 详情页退场动画期间为 false，防止退场页抢回已交接给小窗的视频宿主 View。 */
+    surfaceActive: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val isLocalSession = externalSession == null
+    val session = externalSession ?: remember(context) { PlayerSession(context) }
     // TV 版详情走经典分支 + 沉浸背景布局（截图样式），不走 Modern 重主题
     val modern = !TvMode.enabled && com.github.tvbox.osc.mobile.ui.theme.isModernUi()
     // 用户壁纸：有壁纸时海报沉浸背景让位
@@ -304,13 +321,78 @@ fun DetailScreen(
             else -> scheme.background.isDarkTone()
         },
     )
+    // ---- VPM 详情插槽（无模块时全部为空，界面与原来一致）----
+    // 模块集/启停/默认首页变化时刷新插槽索引与 detail.content 提供方。
+    var vpmModuleRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(Unit) {
+        val listener = runCatching {
+            VpmRuntime.addModuleListener { vpmModuleRevision++ }
+        }.onFailure { vpmLog("addModuleListener failed", it) }.getOrNull()
+        onDispose { runCatching { listener?.close() } }
+    }
+    val vpmSite = state.info?.sourceKey.orEmpty()
+    val vpmMediaId = state.info?.id.orEmpty()
+    val vpmContentSpec = remember(vpmSite, vpmModuleRevision) {
+        if (vpmSite.isBlank()) {
+            null
+        } else {
+            runCatching { VpmRuntime.detailContentSpec(vpmSite) }
+                .onFailure { vpmLog("detailContentSpec failed", it) }
+                .getOrNull()
+        }
+    }
+    val vpmManageSlots = vpmContentSpec?.manageSlots == true
+    // 相关推荐区插槽做成额外页签，点击才挂载；manageSlots 时皮肤自行布局，宿主不再插入。
+    val vpmRelatedSlots = remember(vpmSite, vpmModuleRevision, vpmManageSlots) {
+        if (vpmSite.isBlank() || vpmManageSlots) {
+            emptyList()
+        } else {
+            runCatching { VpmRuntime.slotInfos(vpmSite, setOf("host:detail")) }
+                .onFailure { vpmLog("slotInfos failed", it) }
+                .getOrDefault(emptyList())
+                .filter {
+                    it.position == DetailSlot.RECOMMENDATIONS ||
+                        it.position == DetailSlot.RELATED_TABS ||
+                        it.position == DetailSlot.RELATED_ACTIONS
+                }
+        }
+    }
+    val vpmHasBottomSlots = remember(vpmSite, vpmModuleRevision) {
+        if (vpmSite.isBlank()) {
+            false
+        } else {
+            runCatching { VpmRuntime.slotInfos(vpmSite, setOf("host:detail")) }
+                .getOrDefault(emptyList())
+                .any {
+                    it.position == DetailSlot.AFTER_EPISODES ||
+                        it.position == DetailSlot.DETAIL_BOTTOM
+                }
+        }
+    }
+    // 一部影片一个控制器；换片/离开详情时关闭插槽会话。
+    val vpmController = remember(vpmSite, vpmMediaId) {
+        if (vpmSite.isBlank() || vpmMediaId.isBlank()) {
+            null
+        } else {
+            VpmDetailController(vpmSite, vpmMediaId)
+        }
+    }
+    DisposableEffect(vpmController) {
+        onDispose { vpmController?.close() }
+    }
+    var vpmContentFailed by remember(vpmController, vpmContentSpec) { mutableStateOf(false) }
+    var vpmIntroScrollY by remember(vpmController) { mutableIntStateOf(0) }
+
     // 有 TMDB 匹配时在「简介」后插入「剧情」
-    val tabs = remember(state.tmdb) {
+    val tabs = remember(state.tmdb, vpmRelatedSlots, vpmManageSlots) {
         listOfNotNull("简介", if (state.tmdb != null) "剧情" else null) +
-            extensionDetailTabs.map { it.title } + listOf("推荐", "快搜")
+            extensionDetailTabs.map { it.title } +
+            vpmRelatedSlots.map { it.title.ifBlank { it.moduleName } } +
+            listOfNotNull(if (vpmManageSlots) null else "推荐", "快搜")
     }
     val plotTabIndex = if (state.tmdb != null) 1 else -1
     val extensionTabStart = if (state.tmdb != null) 2 else 1
+    val vpmRelatedTabStart = extensionTabStart + extensionDetailTabs.size
     val recommendTabIndex = tabs.indexOf("推荐")
     val quickSearchTabIndex = tabs.indexOf("快搜")
     var tab by remember(tabs) { mutableIntStateOf(0) }
@@ -323,9 +405,9 @@ fun DetailScreen(
     // 播放器弹层：提升到这里，详情页 bar 的弹幕搜索按钮也能打开
     var playerSheet by remember { mutableStateOf(PlayerSheet.None) }
 
-    val session = remember(context) { PlayerSession(context) }
     val currentState by rememberUpdatedState(state)
     val currentOnPlay by rememberUpdatedState(onPlay)
+    val currentOnPlaybackError by rememberUpdatedState(onPlaybackError)
     val currentOnRefreshLive by rememberUpdatedState(onRefreshLive)
     val currentOnPreloadProgress by rememberUpdatedState(onPreloadProgress)
     val currentOnAttachSeamlessDriver by rememberUpdatedState(onAttachSeamlessDriver)
@@ -356,92 +438,188 @@ fun DetailScreen(
             }
         }
     }
-    // node 源的 danmuPush：详情页负责接手，播放器没起播时先留在服务端挂起
-    LaunchedEffect(showKey) {
-        kotlinx.coroutines.coroutineScope {
-            launch {
-                com.github.tvbox.osc.mobile.node.NodeUiEvents.danmuPushes.collect { url ->
-                    if (session.applyPushedDanmaku(url)) {
-                        com.github.tvbox.osc.mobile.node.NodeJsSpiderService.acknowledgeDanmuPush(url)
+    // 主壳传了全局会话时由 MobileRoot / GlobalPlayerRuntime 统一管理；测试/嵌入式调用没有传时，
+    // 保留原来的页面内会话逻辑，避免破坏已有回归测试。
+    if (isLocalSession) {
+        // node 源的 danmuPush：本地会话由详情页负责接手，全局会话由 GlobalPlayerRuntime 接手
+        LaunchedEffect(showKey) {
+            kotlinx.coroutines.coroutineScope {
+                launch {
+                    com.github.tvbox.osc.mobile.node.NodeUiEvents.danmuPushes.collect { url ->
+                        if (session.applyPushedDanmaku(url)) {
+                            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.acknowledgeDanmuPush(url)
+                        }
                     }
                 }
-            }
-            kotlinx.coroutines.yield()
-            com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
-        }
-    }
-    // 播放进度交给扩展插件（例如追更进度同步，周历里能接着看）
-    session.onHistoryProgress = progress@{ media, position, duration ->
-        val latest = latestPlaybackState()
-        val info = latest.info ?: return@progress
-        val entry = media.historyEntry ?: return@progress
-        if (info.historyApi != media.historyApi || info.id != entry.id || info.sourceKey != entry.sourceKey) return@progress
-        if (position > 0) {
-            val progress = com.github.tvbox.osc.mobile.extension.PlaybackProgress(
-                tmdbId = latest.tmdb?.tmdbId?.toString(),
-                title = info.name,
-                sourceKey = info.sourceKey,
-                sourceName = info.sourceName,
-                vodId = info.id,
-                pic = info.pic,
-                position = position,
-                episodeName = entry.watchedEpisodeName,
-                episodeIndex = entry.playIndex,
-                duration = duration,
-            )
-            com.github.tvbox.osc.mobile.extension.MobileExtensions.registry.playbackListeners.forEach { listener ->
-                runCatching { listener.onProgress(progress) }
-                    .onFailure { android.util.Log.e("DetailScreen", "Playback listener failed", it) }
+                kotlinx.coroutines.yield()
+                com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
             }
         }
-    }
-    // 该协程随页面释放，但不会在 Activity STOP 时暂停；切集和播完续集均走这里。
-    // 切换剧集先停止旧播放，再处理新请求，避免两个独立 effect 互相覆盖。
-    LaunchedEffect(session, showKey, playbackState) {
-        session.stopForSwitch()
-        var lastRequest: com.github.tvbox.osc.mobile.data.PlayRequest? = null
-        val states = playbackState ?: snapshotFlow { currentState }
-        states.collect { latest ->
-            session.updateEpisodeTitle(latest.currentEpisode?.name.orEmpty())
-            val request = latest.inlinePlay
-            if (request != lastRequest) {
-                lastRequest = request
-                if (request != null && !session.isAdoptedSeamless(request)) {
-                    session.play(request)
-                    com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+        session.onHistoryProgress = { media, position, duration ->
+            latestPlaybackState().dispatchPlaybackProgress(media, position, duration, completed = false)
+        }
+        session.onHistoryCompleted = { media, position, duration ->
+            latestPlaybackState().dispatchPlaybackProgress(media, position, duration, completed = true)
+        }
+        LaunchedEffect(session, showKey, playbackState) {
+            session.stopForSwitch()
+            var lastRequest: com.github.tvbox.osc.mobile.data.PlayRequest? = null
+            val states = playbackState ?: snapshotFlow { currentState }
+            states.collect { latest ->
+                session.updateEpisodeTitle(latest.currentEpisode?.name.orEmpty())
+                val request = latest.inlinePlay
+                if (request != lastRequest) {
+                    lastRequest = request
+                    if (request != null && !session.isAdoptedSeamless(request)) {
+                        session.play(request)
+                        com.github.tvbox.osc.mobile.node.NodeJsSpiderService.dispatchPendingDanmuPushIfAny()
+                    }
                 }
+                session.onLiveResolutionState(latest.resolving, request)
             }
-            session.onLiveResolutionState(latest.resolving, request)
+        }
+        DisposableEffect(session) {
+            currentOnAttachSeamlessDriver(session)
+            onDispose {
+                currentOnAttachSeamlessDriver(null)
+                session.release()
+            }
+        }
+        SideEffect {
+            session.onPlaybackError = { req, pos -> currentOnPlaybackError(req, pos) }
+            session.onRefreshLive = { active -> currentOnRefreshLive(active) }
+            session.onPreloadTick = { snap -> currentOnPreloadProgress(context, snap) }
+            session.onSeamlessAdopted = { token -> currentOnAdoptSeamless(context, token) }
+            session.onRecoverPreload = { failed -> currentOnRecoverPreload(context, failed) }
+            session.onAbortQueuedPreload = { failed -> currentOnAbortQueuedPreload(context, failed) }
+            session.onEpisodePlaybackReady = { currentOnEpisodePlaybackReady() }
+            session.preloadStatusProvider = { currentPreloadStatusProvider() }
+            session.onCompleted = {
+                if (!latestPlaybackState().resolving) playAdjacentEpisode(1)
+            }
         }
     }
-    DisposableEffect(session) {
-        currentOnAttachSeamlessDriver(session)
-        onDispose {
-            currentOnAttachSeamlessDriver(null)
-            session.release()
-        }
-    }
+    val rotateFullscreen = rememberFullscreenRotation(fullscreen, session.videoAspect)
+
+    // VPM 控制器每帧同步真实状态与受控动作，模块回调不持有过期快照。
     SideEffect {
-        session.onRefreshLive = { active -> currentOnRefreshLive(active) }
-        session.onPreloadTick = { snap -> currentOnPreloadProgress(context, snap) }
-        session.onSeamlessAdopted = { token -> currentOnAdoptSeamless(context, token) }
-        session.onRecoverPreload = { failed -> currentOnRecoverPreload(context, failed) }
-        session.onAbortQueuedPreload = { failed -> currentOnAbortQueuedPreload(context, failed) }
-        session.onEpisodePlaybackReady = { currentOnEpisodePlaybackReady() }
-        session.preloadStatusProvider = { currentPreloadStatusProvider() }
-        session.onCompleted = {
-            // 手动切集正在解析时，旧流刚好播完不能再多跳一集。
-            if (!latestPlaybackState().resolving) playAdjacentEpisode(1)
+        vpmController?.let { controller ->
+            controller.state = state
+            controller.session = session
+            controller.activity = context.vpmActivity()
+            controller.contentModuleId = vpmContentSpec?.moduleId.orEmpty()
+            controller.actions = VpmDetailActions(
+                onSelectSource = onSelectSource,
+                onPlayEpisode = { index -> currentOnPlay(index) },
+                onNext = { playAdjacentEpisode(1) },
+                onPrevious = { playAdjacentEpisode(-1) },
+                onToggleFavorite = onToggleFavorite,
+                isFavorite = { isFavorite },
+                setFullscreen = { fullscreen = it },
+                isFullscreen = { fullscreen },
+                isPip = { pip },
+            )
         }
     }
 
-    val rotateFullscreen = rememberFullscreenRotation(fullscreen, session.videoAspect)
+    // VPM 详情弹窗：模块经 PageHost.showDialog(detail.*) 请求宿主面板。
+    val vpmDetailDialog: (String) -> Boolean = { name ->
+        if (pip) {
+            false
+        } else {
+            val sheet = when (name) {
+                "detail.routes", "detail.episodes" -> PlayerSheet.Episodes
+                "detail.settings" -> PlayerSheet.Settings
+                "detail.engine" -> PlayerSheet.Engine
+                "detail.subtitles" -> PlayerSheet.Subtitle
+                "detail.audioTracks" -> PlayerSheet.Audio
+                "detail.videoTracks" -> PlayerSheet.VideoTrack
+                "detail.danmaku" -> PlayerSheet.DanmakuSettings
+                "detail.cast" -> PlayerSheet.Cast
+                // detail.download / detail.info 宿主无对应面板。
+                else -> null
+            }
+            if (sheet == null) {
+                false
+            } else {
+                playerSheet = sheet
+                true
+            }
+        }
+    }
+    val latestVpmDetailDialog by rememberUpdatedState(vpmDetailDialog)
+    DisposableEffect(Unit) {
+        val handler: (String) -> Boolean = { latestVpmDetailDialog(it) }
+        VpmUiBridge.detailDialogHandler = handler
+        onDispose {
+            if (VpmUiBridge.detailDialogHandler === handler) {
+                VpmUiBridge.detailDialogHandler = null
+            }
+        }
+    }
+
+    // VPM 预告片：当前详情原播放器接手地址，并收起面板。
+    val vpmTrailer: (String, String) -> Boolean = { url, title ->
+        if (url.isBlank() || pip) {
+            false
+        } else {
+            runCatching {
+                session.play(
+                    PlayRequest(
+                        title = title.ifBlank { state.info?.name.orEmpty() },
+                        url = url,
+                        headers = emptyMap(),
+                    ),
+                )
+                playerSheet = PlayerSheet.None
+                if (state.summaryExpanded) onToggleSummary()
+                true
+            }.onFailure { vpmLog("trailer play failed", it) }.getOrDefault(false)
+        }
+    }
+    val latestVpmTrailer by rememberUpdatedState(vpmTrailer)
+    DisposableEffect(Unit) {
+        val handler: (String, String) -> Boolean = { url, title -> latestVpmTrailer(url, title) }
+        VpmUiBridge.trailerHandler = handler
+        onDispose {
+            if (VpmUiBridge.trailerHandler === handler) {
+                VpmUiBridge.trailerHandler = null
+            }
+        }
+    }
+
+    // VPM 事件：选集变化发 episode，播放/暂停变化发 playback（跳过首帧）。
+    var vpmLastEpisode by remember(vpmController) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(state.sourceIndex, state.episodeIndex) {
+        val current = state.episodeIndex
+        val last = vpmLastEpisode
+        vpmLastEpisode = current
+        if (last != null && last != current && current >= 0) {
+            VpmEvents.emit("episode")
+            VpmEvents.emit("playback")
+        }
+    }
+    var vpmLastPlaying by remember(vpmController) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(session.playing) {
+        val current = session.playing
+        val last = vpmLastPlaying
+        vpmLastPlaying = current
+        if (last != null && last != current) VpmEvents.emit("playback")
+    }
 
     // 返回键由详情页自己收口：全屏先退全屏，再按一次才关详情（否则会被外层直接关页）
     BackHandler(enabled = true) {
         if (fullscreen) fullscreen = false else onBack()
     }
 
+    if (state.searchingFallback) {
+        androidx.compose.ui.window.Popup(alignment = Alignment.BottomCenter) {
+            androidx.compose.material3.Snackbar(
+                modifier = Modifier.padding(16.dp),
+                action = { androidx.compose.material3.TextButton(onClick = onCancelFallback) { Text("取消") } },
+            ) { Text("播放失败，正在查找其他站源") }
+        }
+    }
     LaunchedEffect(state.message) {
         if (state.message.isNotBlank()) {
             Toast.makeText(context, state.message, Toast.LENGTH_SHORT).show()
@@ -577,6 +755,9 @@ fun DetailScreen(
                 tmdbId = 0,
                 onOpenTmdbPlot = {},
                 episodeMeta = state.episodeMeta,
+                manageBackgroundPlayback = isLocalSession,
+                manageLifecycle = isLocalSession,
+                surfaceActive = surfaceActive,
                 modifier = playerModifier,
             )
         }
@@ -589,6 +770,8 @@ fun DetailScreen(
     // 横屏（平板/折叠屏横放、手机横放未全屏）：左边播放器 + 正在播信息，右边页签内容
     val layout = com.github.tvbox.osc.mobile.ui.adaptive.windowLayout()
     val split = layout.split
+    val showResume = !pip && state.sharedResumeHint.isNotBlank() && state.sharedResumeEpisode >= 0
+    val overlayResume = layout.landscape || fullscreen
     val startInset = com.github.tvbox.osc.mobile.ui.adaptive.safeStartInset()
     val endInset = com.github.tvbox.osc.mobile.ui.adaptive.safeEndInset()
     val usableWidth = layout.widthDp.dp - startInset - endInset
@@ -615,7 +798,22 @@ fun DetailScreen(
         if (inlineSlot is DetailInlineSlot.Panel) playerSheet = PlayerSheet.None else onToggleSummary()
     }
 
-    Box(Modifier.fillMaxSize().background(if (immersive) Color(0xFF0D1014) else scheme.background)) {
+    LaunchedEffect(vpmController, vpmIntroScrollY, fullscreen, pip) {
+        vpmController?.notifyViewportState(vpmIntroScrollY, fullscreen || pip)
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (immersive) Color(0xFF0D1014) else scheme.background)
+            .onGloballyPositioned { coordinates ->
+                vpmController?.notifyViewport(
+                    coordinates.size.width,
+                    coordinates.size.height,
+                    vpmIntroScrollY,
+                    fullscreen || pip,
+                )
+            },
+    ) {
         // 沉浸背景：TMDB 用剧照，开关模式用封面
         // 剧照 0.28 清晰层 + 0.74 模糊放大层 + 黑色遮罩组，12s 轮换、1800ms 淡入淡出
         if (immersive) {
@@ -638,6 +836,9 @@ fun DetailScreen(
                 // 面板和页签内容是同一块区域的两种状态，面板压在页签上而不是浮在详情页上
                 Box(Modifier.weight(1f)) {
                 Column(Modifier.fillMaxSize()) {
+                if (showResume && !overlayResume) {
+                    SharedResumeBar(state.sharedResumeHint, onConfirmSharedResume, onRejectSharedResume)
+                }
                 if (modern) {
                     ModernDetailTabRow(
                         tabs = tabs,
@@ -661,6 +862,10 @@ fun DetailScreen(
                     isFavorite = isFavorite,
                     onToggleFavorite = onToggleFavorite,
                 )
+                // VPM toolbar.actions：页签行下方，空时零高度。
+                vpmController?.let { controller ->
+                    VpmSlotMount(controller, DetailSlot.TOOLBAR_ACTIONS)
+                }
 
             androidx.compose.material3.MaterialTheme(
                 colorScheme = if (immersive) ImmersiveColorScheme else scheme,
@@ -714,7 +919,22 @@ fun DetailScreen(
                             label = "detailTab",
                         ) { current ->
                         when (current) {
-                        0 -> IntroTab(
+                        0 -> if (vpmController != null && vpmContentSpec != null && !vpmContentFailed) {
+                            // VPM detail.content：替换简介页签内容，创建失败回退原生。
+                            // manageSlots 时皮肤自行布局评论行；否则宿主在内容上方保留评论行，
+                            // 皮肤取走 descriptionHeader 容器后不再重复挂载。
+                            Column(Modifier.fillMaxSize()) {
+                                if (!vpmManageSlots && !vpmController.headerRequested) {
+                                    VpmCommentActions(vpmController)
+                                }
+                                VpmDetailContent(
+                                    controller = vpmController,
+                                    spec = vpmContentSpec,
+                                    onFailed = { vpmContentFailed = true },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        } else IntroTab(
                             state = state,
                             immersive = immersive,
                             playing = { session.playing },
@@ -727,6 +947,10 @@ fun DetailScreen(
                             onToggleSummary = onToggleSummary,
                             onShowPoster = { posterOpen = true },
                             onOpenLink = onOpenVodLink,
+                            vpmController = vpmController,
+                            vpmManageSlots = vpmManageSlots,
+                            vpmHasBottomSlots = vpmHasBottomSlots,
+                            onIntroScroll = { vpmIntroScrollY = it },
                         )
 
                         plotTabIndex -> state.tmdb?.let { tmdb ->
@@ -753,6 +977,47 @@ fun DetailScreen(
                             onSelectSource = onQuickSelectSource,
                             onOpenItem = onOpenItem,
                         )
+
+                        in vpmRelatedTabStart until vpmRelatedTabStart + vpmRelatedSlots.size -> {
+                            // VPM related.recommendations / related.tabs / related.actions：
+                            // 额外页签，点击进入才挂载对应插槽。
+                            val info = vpmRelatedSlots[current - vpmRelatedTabStart]
+                            if (vpmController != null && info.supports(SlotInfo.INLINE)) {
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState()),
+                                ) {
+                                    VpmSlotItemMount(vpmController, info)
+                                }
+                            } else if (vpmController != null &&
+                                (info.supports(SlotInfo.SHEET) || info.supports(SlotInfo.PAGE))
+                            ) {
+                                // 只声明 sheet/page 的相关入口：页签内给打开按钮。
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                vpmController.nativeSlots()?.open(
+                                                    info,
+                                                    if (info.supports(SlotInfo.SHEET)) {
+                                                        SlotInfo.SHEET
+                                                    } else {
+                                                        SlotInfo.PAGE
+                                                    },
+                                                )
+                                            }.onFailure {
+                                                vpmLog("related slot open failed", it)
+                                            }
+                                        },
+                                    ) {
+                                        Text(info.title.ifBlank { info.moduleName })
+                                    }
+                                }
+                            } else {
+                                EmptyTab(info.title.ifBlank { info.moduleName })
+                            }
+                        }
 
                         in extensionTabStart until extensionTabStart + extensionDetailTabs.size -> {
                             val extensionTab = extensionDetailTabs[current - extensionTabStart]
@@ -888,22 +1153,42 @@ fun DetailScreen(
             inlinePanels = inlineHost,
             // 页签行本来就有弹幕开关
             showDanmakuToggle = false,
+            manageBackgroundPlayback = isLocalSession,
+            manageLifecycle = isLocalSession,
+            surfaceActive = surfaceActive,
+            // VPM playerSurface 布局优先于分栏/默认内嵌；全屏与画中画宿主优先。
             modifier = when {
                 fullscreen || pip -> Modifier.fillMaxSize().zIndex(2f)
-                split -> Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = startInset)
-                    .offset(y = statusTop)
-                    .width(playerWidth)
-                    .aspectRatio(16f / 9f)
-                else -> Modifier
-                    .padding(start = startInset, end = endInset)
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .align(Alignment.TopCenter)
-                    .offset(y = statusTop)
+                else -> vpmPlayerModifier(
+                    layout = vpmController?.surfaceLayout,
+                    statusTop = statusTop,
+                    startInset = startInset,
+                    endInset = endInset,
+                    containerWidthDp = layout.widthDp,
+                )?.zIndex(2f) ?: if (split) {
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = startInset)
+                        .offset(y = statusTop)
+                        .width(playerWidth)
+                        .aspectRatio(16f / 9f)
+                } else {
+                    Modifier
+                        .padding(start = startInset, end = endInset)
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .align(Alignment.TopCenter)
+                        .offset(y = statusTop)
+                }
             },
         )
+        if (showResume && overlayResume) {
+            SharedResumeBar(
+                state.sharedResumeHint, onConfirmSharedResume, onRejectSharedResume,
+                Modifier.align(Alignment.TopEnd).zIndex(3f).padding(top = statusTop, end = endInset)
+                    .widthIn(max = 420.dp),
+            )
+        }
     }
 
     if (state.summaryExpanded && !pip && !inlineHost) {
@@ -981,6 +1266,27 @@ fun DetailScreen(
 }
 
 @Composable
+private fun SharedResumeBar(
+    hint: String,
+    onConfirm: () -> Unit,
+    onReject: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            hint,
+            color = MaterialTheme.colorScheme.primary,
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f).clickable(onClick = onConfirm).padding(12.dp),
+        )
+        TextButton(onClick = onReject) { Text("不是同一部", fontSize = 12.sp) }
+    }
+}
+
+@Composable
 private fun IntroTab(
     state: DetailUiState,
     immersive: Boolean = false,
@@ -995,6 +1301,13 @@ private fun IntroTab(
     onToggleSummary: () -> Unit,
     onShowPoster: () -> Unit,
     onOpenLink: (VodLinkSpan) -> Unit = {},
+    /** VPM 插槽控制器；null（无影片身份）时所有插槽落点零高度。 */
+    vpmController: VpmDetailController? = null,
+    /** detail.content manageSlots：评论行由皮肤自行布局，宿主不额外挂。 */
+    vpmManageSlots: Boolean = false,
+    /** 存在 episodes.after / detail.bottom 插槽时放宽外层滚动范围让其可达。 */
+    vpmHasBottomSlots: Boolean = false,
+    onIntroScroll: (Int) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val wallpaper by com.github.tvbox.osc.mobile.ui.wallpaper.WallpaperStore.state
@@ -1002,6 +1315,10 @@ private fun IntroTab(
     val wallpaperActive = wallpaper.isActive
     val scope = rememberCoroutineScope()
     val pageState = rememberScrollState()
+    // VPM playerSurface observe 的 scrollY 分量。
+    LaunchedEffect(pageState) {
+        snapshotFlow { pageState.value }.collect { onIntroScroll(it) }
+    }
     var visibleGridHeight by remember { mutableIntStateOf(0) }
     val gate = remember(pageState) { DetailScrollGate(pageState) }
     val baseInlineHeight = inlineEpisodeHeight()
@@ -1035,29 +1352,42 @@ private fun IntroTab(
                 .verticalScroll(pageState, overscrollEffect = null)
                 .onGloballyPositioned(gate::setContent),
             content = {
-                Box(Modifier.fillMaxWidth()) {
-                    if (modern) state.effectiveInfo?.let { info ->
-                        ModernIntroCard(
-                            info = info,
-                            tmdb = state.tmdb,
-                            loading = state.detailLoading,
-                            onToggle = onToggleSummary,
-                            onShowPoster = onShowPoster,
-                            onOpenLink = onOpenLink,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                        )
-                    } else state.effectiveInfo?.let { info ->
-                        IntroCard(
-                            info = info,
-                            tmdb = state.tmdb,
-                            tmdbAmbientActive = immersive,
-                            loading = state.detailLoading,
-                            onToggle = onToggleSummary,
-                            onShowPoster = onShowPoster,
-                            onOpenLink = onOpenLink,
-                            // 两套模式共用沉浸分支的边距 LTRB(8,6,8,4)
-                            modifier = Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp),
-                        )
+                // 简介卡 + VPM 插槽列：插槽高度计入外层滚动范围，
+                // 无模块时各落点零高度，布局与原来一致。
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth()) {
+                        if (modern) state.effectiveInfo?.let { info ->
+                            ModernIntroCard(
+                                info = info,
+                                tmdb = state.tmdb,
+                                loading = state.detailLoading,
+                                onToggle = onToggleSummary,
+                                onShowPoster = onShowPoster,
+                                onOpenLink = onOpenLink,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        } else state.effectiveInfo?.let { info ->
+                            IntroCard(
+                                info = info,
+                                tmdb = state.tmdb,
+                                tmdbAmbientActive = immersive,
+                                loading = state.detailLoading,
+                                onToggle = onToggleSummary,
+                                onShowPoster = onShowPoster,
+                                onOpenLink = onOpenLink,
+                                // 两套模式共用沉浸分支的边距 LTRB(8,6,8,4)
+                                modifier = Modifier.padding(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 4.dp),
+                            )
+                        }
+                    }
+                    vpmController?.let { controller ->
+                        VpmSlotMount(controller, DetailSlot.TITLE_ACTIONS)
+                        VpmSlotMount(controller, DetailSlot.AFTER_TITLE)
+                        VpmSlotMount(controller, DetailSlot.DESCRIPTION_ACTIONS)
+                        VpmSlotMount(controller, DetailSlot.AFTER_DESCRIPTION)
+                        if (!vpmManageSlots) VpmCommentActions(controller)
+                        VpmSlotMount(controller, DetailSlot.MEDIA_ACTIONS)
+                        VpmSlotMount(controller, DetailSlot.BEFORE_EPISODES)
                     }
                 }
                 Column(Modifier.fillMaxWidth()) {
@@ -1279,9 +1609,9 @@ private fun IntroTab(
                                         val description = meta.overview.orEmpty()
                                         val still = com.github.tvbox.osc.mobile.tmdb.TmdbApi.getImageUrl(meta.stillPath, "w300")
                                         if (modern) {
-                                            ModernEpisodeCard(label, description, still, selected, playing, pick)
+                                            ModernEpisodeCard(label, description, still, selected, playing, pick, url = episode.url)
                                         } else {
-                                            InlineRichEpisodeCell(label, description, still, selected, pick)
+                                            InlineRichEpisodeCell(label, description, still, selected, pick, url = episode.url)
                                         }
                                     } else if (modern) {
                                         ModernEpisodeCell(episode, index, label, selected, compact, playing, pick)
@@ -1304,6 +1634,11 @@ private fun IntroTab(
                             }
                         }
                     }
+                    // VPM episodes.after / detail.bottom：选集区之后、内容底部。
+                    vpmController?.let { controller ->
+                        VpmSlotMount(controller, DetailSlot.AFTER_EPISODES)
+                        VpmSlotMount(controller, DetailSlot.DETAIL_BOTTOM)
+                    }
                 }
             },
         ) { measurables, constraints ->
@@ -1312,7 +1647,14 @@ private fun IntroTab(
             val panel = measurables[1].measure(childConstraints)
             // verticalScroll 的 maxValue 从测量结果得到，拖动、fling、
             // 程序化滚动都只能到「播放源」贴住页签，不靠事后回拉或列表下标对齐。
-            layout(constraints.maxWidth, intro.height + limitGapPx.toInt() + viewportHeightPx) {
+            // 仅当存在底部插槽时才放宽到面板全高，让 episodes.after/detail.bottom 可达；
+            // 无底部插槽时与原来完全一致。
+            val contentHeight = if (vpmHasBottomSlots) {
+                intro.height + maxOf(limitGapPx.toInt() + viewportHeightPx, panel.height)
+            } else {
+                intro.height + limitGapPx.toInt() + viewportHeightPx
+            }
+            layout(constraints.maxWidth, contentHeight) {
                 intro.placeRelative(0, 0)
                 panel.placeRelative(0, intro.height)
             }
@@ -2586,7 +2928,7 @@ private fun EpisodeCell(
     // 长按看完整集名
     var fullName by remember { mutableStateOf<String?>(null) }
     fullName?.let { EpisodeNameOverlay("第 ${index + 1} 集", it) { fullName = null } }
-    Box(
+    Row(
         Modifier
             .fillMaxWidth()
             .height(if (compact) EpisodeCellHeight else 46.dp)
@@ -2610,8 +2952,10 @@ private fun EpisodeCell(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { fullName = episode.name.ifBlank { "第${index + 1}集" } },
-            ),
-        contentAlignment = Alignment.Center,
+            )
+            .padding(horizontal = if (compact) 4.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (compact) Arrangement.Center else Arrangement.Start,
     ) {
         Text(
             text = label,
@@ -2621,8 +2965,10 @@ private fun EpisodeCell(
             lineHeight = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
+            textAlign = if (compact) TextAlign.Center else TextAlign.Start,
+            modifier = if (compact) Modifier else Modifier.weight(1f),
         )
+        if (!compact) PanLinkBadge(episode.url, Modifier.padding(start = 6.dp))
     }
 }
 
@@ -2842,6 +3188,7 @@ private fun InlineRichEpisodeCell(
     still: String,
     selected: Boolean,
     onClick: () -> Unit,
+    url: String = "",
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(10.dp)
@@ -2892,6 +3239,7 @@ private fun InlineRichEpisodeCell(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (url.isNotBlank()) PanLinkBadge(url, Modifier.padding(top = 4.dp))
         }
     }
 }

@@ -13,16 +13,18 @@
   <a href="#快速开始"><img src="https://img.shields.io/badge/Android-8.0%2B-238636" alt="Android 8.0 及以上"></a>
   <a href="#开发指南"><img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-2F45FF" alt="Kotlin 与 Jetpack Compose"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-6842C2" alt="AGPL-3.0"></a>
+  <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX%20DO-1C1C1E" alt="LINUX DO 社区"></a>
 </p>
 
 <p align="center">
   <a href="https://ingriddaleusag-dotcom.github.io/Koreplay-site/"><strong>官方网站</strong></a> ·
-  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases/latest"><strong>下载安装包</strong></a> ·
+  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay/releases/"><strong>下载安装包</strong></a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能概览">功能概览</a> ·
   <a href="#常见问题">常见问题</a> ·
   <a href="#开发指南">开发指南</a> ·
-  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay-site/issues">反馈问题</a>
+  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay/issues">反馈问题</a> ·
+  <a href="https://linux.do">LINUX DO</a>
 </p>
 
 <p align="center">
@@ -33,7 +35,7 @@
 
 准备一台 **Android 8.0 及以上的 ARM 手机或平板**，以及你有权使用的媒体接口。Koreplay 不内置媒体源，也不托管或分发影视及直播内容。
 
-1. **安装本体。** 从 [GitHub Releases](https://github.com/ingriddaleusag-dotcom/Koreplay-site/releases) 下载并安装文件名含 `mobile-universal` 的 `.apk`。同一个 APK 兼容 ARM32 和 ARM64。
+1. **安装本体。** 从 [GitHub Releases](https://github.com/ingriddaleusag-dotcom/Koreplay/releases/) 下载并安装文件名含 `mobile-universal` 的 `.apk`。同一个 APK 兼容 ARM32 和 ARM64。
 2. **连接插件市场。** 首次打开应用，点「文件管理」旁的「插件管理」→「浏览插件市场」→「添加 JSON 市场源」。粘贴以下地址，点「保存并连接」。
 
    ```text
@@ -87,7 +89,7 @@
 
 安装追剧扩展后，在剧集详情页点「追更」，就能把剧集加入本机周历。**本机已有追更记录或已连接 Trakt** 时，导航栏才会显示「周历」。你可以按日期查看更新，点集号标记看过，或长按标记到这一集为止。
 
-周历按设备所在时区显示排期。播放已追更的剧集时，如果能匹配到季号和集号，且视频时长至少 60 秒，看到 **85%** 就会自动标记为看过。
+周历按设备所在时区显示排期。播放已追更的剧集时，如果能匹配到季号和集号，且视频时长至少 60 秒，看到 **85%**、自然播完或进入已设置的片尾跳过区间就会自动标记为看过。
 
 要在多台设备间同步待看列表和已看集数，进入「设置 → 服务与存储 → 追更与剧评」连接自己的 [Trakt](https://trakt.tv) 账号。离线操作会进入队列，联网后再同步。断开连接会清除本机授权令牌并保留本机追更记录。
 
@@ -296,7 +298,7 @@ flowchart TD
 
 Koreplay 的移动端界面和交互设计源自作者的 Flutter 项目 PeekPro，使用 Kotlin 重新实现。共享模块来自 [TVBoxOS](https://github.com/q215613905/TVBoxOS)。Media3 内核基于 [AndroidX Media3](https://github.com/androidx/media) 和 [FongMi/media](https://github.com/FongMi/media)，FFmpeg 与 libplacebo 预编译库来自 [FongMi/mpv-android](https://github.com/FongMi/mpv-android)。
 
-[代码与资源来源](docs/代码与资源来源.md)记录了上游版本、文件清单、许可证、历史比对结果和本项目的改动。感谢上游项目和所有贡献者。
+[代码与资源来源](docs/代码与资源来源.md)记录了上游版本、文件清单、许可证、历史比对结果和本项目的改动。感谢上游项目和所有贡献者，也感谢 [LINUX DO](https://linux.do) 社区的支持与交流。
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 

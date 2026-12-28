@@ -51,8 +51,6 @@
 -keep class android.support.** {*;}
 # 保留继承的
 
--dontwarn com.google.android.material.**
--dontnote com.google.android.material.**
 -dontwarn androidx.**
 #-keep public class * extends androidx.**
 
@@ -293,6 +291,22 @@
     public boolean contains(int);
 }
 
+# Published UI and zhuiju binaries still call these exact descriptors.
+-keepclassmembers class com.github.tvbox.osc.mobile.ui.theme.SystemBarIcons {
+    public java.lang.Boolean getEffective();
+}
+-keepclassmembers class kotlin.collections.CollectionsKt___CollectionsKt {
+    public static java.util.List minus(java.lang.Iterable, java.lang.Iterable);
+}
+-keepclassmembers class com.github.tvbox.osc.mobile.tmdb.TmdbApi {
+    public static *** getMovieImages$default(...);
+    public static *** getTvImages$default(...);
+}
+-keepclassmembers class com.github.tvbox.osc.mobile.ui.adaptive.WindowLayoutKt {
+    public static *** bottomNavClearance-*(...);
+    public static *** tabContentPadding(...);
+}
+
 # Keep only the member so R8 preserves the released facade's class shape.
 -keepclassmembers class kotlinx.coroutines.flow.FlowKt {
     public static java.lang.Object emitAll(kotlinx.coroutines.flow.FlowCollector, kotlinx.coroutines.flow.Flow, kotlin.coroutines.Continuation);
@@ -312,3 +326,10 @@
 -keep class androidx.media3.exoplayer.** { *; }
 -keep class xyz.doikki.videoplayer.exo.** { *; }
 -keep class com.github.tvbox.osc.player.Exo** { *; }
+
+# VodPlus VPM SDK consumer rules (sdk/consumer-rules.pro)
+# 外部模块直接链接 SDK，发布版须保留公开符号与共享爬虫契约。
+-keep class com.fongmi.vodplus.module.** { public *; protected *; }
+-keep class com.fongmi.legado.LegadoInteraction** { *; }
+-keep class com.fongmi.legado.LegadoImageRequest { *; }
+-keep class com.github.catvod.** { *; }

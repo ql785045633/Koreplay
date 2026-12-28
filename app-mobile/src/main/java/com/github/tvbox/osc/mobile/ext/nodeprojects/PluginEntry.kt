@@ -24,7 +24,13 @@ class PluginEntry : MobileExtension {
         registry.page(ExtensionPage(id = PAGE, wallpaper = true) { back ->
             NodeProjectsRoute(onBack = back)
         })
-        registry.onAppStart { context -> NodeProjectsController.get(context).autoStartProjects() }
+        registry.onAppStart { context ->
+            // BYD 车机版：先播种预置 DS node 项目，再按配置自启（后台线程）
+            Thread {
+                runCatching { PresetNodeSeeder.seed(context) }
+                NodeProjectsController.get(context).autoStartProjects()
+            }.apply { isDaemon = true; name = "preset-node-seeder" }.start()
+        }
     }
 
     private companion object { const val PAGE = "nodeprojects.home" }

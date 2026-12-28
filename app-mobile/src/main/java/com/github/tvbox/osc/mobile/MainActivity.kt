@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.mobile
 
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -60,6 +61,7 @@ import com.github.tvbox.osc.base.App
 import com.github.tvbox.osc.base.MediaInfoProvider
 import com.github.tvbox.osc.mobile.plugins.MobileUiPlugin
 import com.github.tvbox.osc.mobile.plugins.MobileUiPlugins
+import com.github.tvbox.osc.mobile.plugins.vpm.VpmRuntime
 import com.github.tvbox.osc.mobile.security.ReleaseIntegrity
 import com.github.tvbox.osc.util.AppManager
 import com.google.gson.JsonObject
@@ -95,6 +97,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     internal val pluginManagerState get() = pluginManager.state
     internal val pluginMarketState get() = pluginMarket.state
     private val marketVisible = MutableStateFlow(false)
+    private val vpmVisible = MutableStateFlow(false)
     internal val pluginMarketVisible = marketVisible.asStateFlow()
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) fileBrowser.chooseTree(uri)
@@ -219,11 +222,20 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = runCatching { ThemeState.config.value }.getOrNull()
+        val initialDark = ThemeState.isDarkInContext(this, themeConfig)
+        val initialBarStyle = if (initialDark) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle,
         )
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawable(ColorDrawable(ThemeState.launchBackgroundArgb(initialDark, themeConfig?.darkStyle)))
+        themeConfig?.let { ThemeState.syncAppNightMode(this, it.mode) }
         applyCarImmersiveFullscreen()
         ReleaseIntegrity.startupFailure?.let {
             showStartupFailure(it)
@@ -265,6 +277,30 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         }
         // 冷启动时被回调链接拉起（授权期间 App 被系统回收），扩展加载完再分发
         if (savedInstanceState == null) dispatchDeepLink(intent)
+        // VPM 桌面快捷方式：原始首页 / 模块桌面入口（冷启动只处理一次）
+        if (savedInstanceState == null) handleVpmShortcutIntent(intent)
+    }
+
+    /**
+     * VPM 桌面入口 extras：vpm_original_home=true 临时恢复原始首页；
+     * vpm_module + vpm_route 打开模块桌面路由页。处理后清掉 extra，
+     * 避免 Activity 重建时重复触发。
+     */
+    private fun handleVpmShortcutIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra("vpm_original_home", false)) {
+            intent.removeExtra("vpm_original_home")
+            runCatching { VpmRuntime.requestOriginalHomeOnce() }
+                .onFailure { android.util.Log.e("MainActivity", "vpm original home failed", it) }
+        }
+        val moduleId = intent.getStringExtra("vpm_module")?.takeIf { it.isNotBlank() }
+        val route = intent.getStringExtra("vpm_route")?.takeIf { it.isNotBlank() }
+        if (moduleId != null && route != null) {
+            intent.removeExtra("vpm_module")
+            intent.removeExtra("vpm_route")
+            runCatching { VpmRuntime.openModulePage(this, moduleId, route) }
+                .onFailure { android.util.Log.e("MainActivity", "vpm desktop route failed", it) }
+        }
     }
 
 
@@ -291,6 +327,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleVpmShortcutIntent(intent)
         if (dispatchDeepLink(intent)) return
         val importsScript = publishExternalScriptIntent(intent)
         if (!importsScript) publishExternalPushIntent(intent)
@@ -331,6 +368,7 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         legacyHomeUpdateDialog?.dismiss()
         legacyHomeUpdateDialog = null
         showingHostManager = true
+        vpmVisible.value = false
         marketVisible.value = openMarket
         pluginManager.refresh()
         pluginMarket.refreshInstalled()
@@ -432,6 +470,12 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         showPluginManager()
     }
 
+    /** VPM host.modules 入口：插件管理器直接落到扩展模块（VPM）页。 */
+    internal fun openVpmModules() {
+        showPluginManager()
+        vpmVisible.value = true
+    }
+
     internal fun openPluginMarket() {
         if (pluginManager.state.value.busy) {
             Toast.makeText(this, "请等待当前插件操作完成，或先取消下载", Toast.LENGTH_SHORT).show()
@@ -484,13 +528,18 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
         val market by pluginMarket.state.collectAsStateWithLifecycle()
         val manager by pluginManager.state.collectAsStateWithLifecycle()
         val showMarket by marketVisible.collectAsStateWithLifecycle()
+        val showVpm by vpmVisible.collectAsStateWithLifecycle()
         LaunchedEffect(market.operation, market.installedVersions) {
             if (!market.busy) pluginManager.refresh()
         }
         LaunchedEffect(manager.operation, manager.installed) {
             if (!manager.busy) pluginMarket.refreshInstalled()
         }
-        if (showMarket) {
+        if (showVpm) {
+            com.github.tvbox.osc.mobile.plugins.vpm.VpmManagerScreen(
+                onBack = { vpmVisible.value = false },
+            )
+        } else if (showMarket) {
             PluginMarketScreen(
                 state = market,
                 onBack = { marketVisible.value = false; pluginManager.refresh() },
@@ -527,12 +576,14 @@ class MainActivity : ComponentActivity(), MediaInfoProvider, me.jessyan.autosize
                 onDismissMessage = ::dismissPluginMessage, onClose = ::closePluginManagerProcess,
                 availableUpdates = market.updates.associate { it.entryId to it.latestVersion },
                 onOpenMarket = ::openPluginMarket,
+                onOpenVpmModules = { vpmVisible.value = true },
             )
         }
     }
 
     internal fun closePluginManager() {
         marketVisible.value = false
+        vpmVisible.value = false
         if (uiPlugin != null) {
             showingHostManager = false
             _pluginManagerVisible.value = false

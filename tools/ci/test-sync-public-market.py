@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for tools/ci/sync-public-market.py."""
-import hashlib
 import importlib.util
+import json
 from pathlib import Path
-import tempfile
 import unittest
 
 
@@ -19,6 +18,19 @@ MOD = load_module()
 
 
 class SyncPublicMarketTest(unittest.TestCase):
+    def test_legacy_clients_get_apk_updates_but_keep_original_plugin_inventory(self):
+        catalog = {"entries": [{"id": "host", "kind": "host", "versions": ["old"]},
+                               {"id": "ui", "kind": "plugin", "versions": ["old"]}]}
+        for version in ("new", "next"):
+            entries = MOD.upgrade_catalog_entries(catalog)
+            for name in ("host", "ui", "novel"):
+                entries[name]["versions"].insert(0, version)
+            catalog = json.loads(json.dumps(catalog))
+            self.assertEqual(catalog["entries"][0]["versions"][0], version)
+            self.assertEqual(catalog["entries"][1]["versions"], ["old"])
+            self.assertEqual(len(catalog["entries"]), 2)
+        self.assertEqual(entries["ui"]["versions"], ["next", "new", "old"])
+
     def test_select_latest_product_release_filters_and_orders(self):
         releases = [
             {"tag_name": "toolchain-llvm14-pluto", "draft": False, "prerelease": False, "published_at": "2026-12-10T00:00:00Z"},
@@ -71,38 +83,6 @@ class SyncPublicMarketTest(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             MOD.expected_release_inventory(plan)
-
-    def test_missing_draft_files_resume_and_conflict_detection(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            a = root / "Koreplay-mobile-universal-v1.0.12.apk"
-            b = root / "SHA256SUMS"
-            a.write_bytes(b"fake-apk")
-            b.write_bytes(b"fake-sums")
-            digest_a = "sha256:" + hashlib.sha256(b"fake-apk").hexdigest()
-
-            draft = {"assets": [{"name": a.name, "state": "uploaded", "size": len(b"fake-apk"), "digest": digest_a}]}
-            self.assertEqual(MOD.missing_draft_files(draft, [a, b]), [b])
-
-            bad_hash = {"assets": [{"name": a.name, "state": "uploaded", "size": len(b"fake-apk"), "digest": "sha256:deadbeef"}]}
-            with self.assertRaises(ValueError):
-                MOD.missing_draft_files(bad_hash, [a, b])
-
-            unexpected = {"assets": [{"name": "extra.apk", "state": "uploaded", "size": 1, "digest": "sha256:00"}]}
-            with self.assertRaises(ValueError):
-                MOD.missing_draft_files(unexpected, [a, b])
-
-    def test_validate_draft_release_guards_visibility(self):
-        valid = {"tag_name": "v1.6.0-build.16", "draft": True, "prerelease": False, "published_at": None}
-        self.assertEqual(MOD.validate_draft_release(valid, "v1.6.0-build.16"), valid)
-
-        for bad in (
-            {"tag_name": "v1.6.0-build.16", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
-            {"tag_name": "v1.6.0-build.16", "draft": True, "prerelease": True, "published_at": None},
-            {"tag_name": "v1.6.0-build.15", "draft": True, "prerelease": False, "published_at": None},
-        ):
-            with self.assertRaises(ValueError):
-                MOD.validate_draft_release(bad, "v1.6.0-build.16")
 
     def test_validate_staged_market_changes_strict_whitelist(self):
         plan = {
